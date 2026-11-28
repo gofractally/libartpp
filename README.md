@@ -8,7 +8,9 @@ With the default allocator, point lookups are **1.2–2.0× faster than upstream
 libart on all four benchmark workloads**, 2.0–4.4× faster than
 `absl::btree_map` and 2.4–7.2× faster than `std::map`, in the run described
 under [Performance](#performance) (one machine, Apple silicon). The bundled
-`line_pool` allocator is faster again on three of the four and slower on one.
+`line_pool` allocator is faster again on three of the four; the fourth
+(uniform integers) was mis-measured, and all of these numbers are being
+re-measured (issue #20; see [Performance](#performance)).
 The invariant behind the numbers: **at
 most one cold cacheline per level of descent** — headerless tagged-pointer
 dispatch; prefixes fused into the node's own header line; small values inline
@@ -688,6 +690,11 @@ ratios were re-measured on the 0.1.0 code on the same machine under load and
 agree to within about 10%; the absolute times did not, so treat the times as
 indicative. Nothing here has been measured on x86.
 
+**These numbers are being re-measured (issue #20).** The benchmark loop they
+came from could be made up to twice as slow by its own register allocation,
+which is what the uniform `line_pool` row shows; see the first note under the
+table.
+
 How many times **faster** point lookups are than each baseline (higher is
 better; below 1 is slower):
 
@@ -702,12 +709,37 @@ better; below 1 is slower):
 | sequential `u64` | `std::allocator` | **1.98×** | 4.37× | 7.23× |
 | | `line_pool` | **2.21×** | 4.87× | 8.05× |
 
-- **`line_pool` is not uniformly a win for lookups.** It is the faster
-  allocator on three workloads and clearly slower on uniform random integers
-  (52 ns against 31 ns with `std::allocator`, and 38 ns for libart). The likely
-  cause, not isolated, is that its 4-byte index handles are not pointers, so the
-  processor's pointer prefetcher does not follow them. Measure your own
-  workload before choosing it for lookup speed.
+- **The uniform-integer `line_pool` row above is a measurement artifact, not
+  a property of `line_pool`.** An earlier version of this text said the pool
+  was slower on uniform random integers and guessed at the prefetcher. That
+  was wrong. The lookup code, the tree and every cache line touched were the
+  same in the fast and in the slow measurement; what differed was the register
+  allocation of the benchmark loop around the lookup. `find` used to be an
+  out-of-line function: it saves the caller's callee-saved registers in pairs
+  on entry (`stp`) and reloads them on exit (`ldp`). When the compiler happened
+  to keep the loop's running sum, which depends on the previous lookup's
+  result, in the same pair as the map's address, the next lookup could not
+  start until that sum was known, and consecutive lookups stopped overlapping
+  in the out-of-order window: 37 ns became 70 ns per lookup on 1M uniform
+  keys (fully serial lookups take 169 ns). Renaming one register in the
+  compiled loop, with nothing else changed, moves a binary from one state to
+  the other; so did an unrelated 8-byte member added to `line_pool`, by
+  changing the loop's register assignment. The same holds for `lower_bound`
+  (87 against 172 ns). Established on an Apple M5; issue #20 has the
+  disassembly and the experiments.
+
+  What was done about it: `find(key, out)` and `contains(key)` are now inlined
+  into their caller, which removes the per-lookup save and restore altogether,
+  and the benchmark's timed loops no longer hold a result in a register across
+  a call. What remains: `lower_bound` and the iterators are out-of-line
+  functions like any other, so a loop that accumulates their results can still
+  land in the slow state by register allocation. If such a loop is hot,
+  measure it, and keep the accumulation out of the loop's registers (fold it
+  into memory inside a small non-inlined function, as `bench/engine.hpp` does).
+
+  **The numbers in this section are being re-measured** with the corrected
+  benchmark (issue #20). Until then, do not rely on the `line_pool` rows for
+  uniform keys, and treat the others as indicative.
 - **Bucket mode** is the fastest on the dictionary (78 ns, 1.14× the default
   radix) and its ordered scans are 2–5× faster than the radix modes, close to
   `absl::btree_map` on clustered strings (6.5 against 6.8 ns per element);
@@ -728,8 +760,8 @@ better; below 1 is slower):
 On the dictionary, libart and `absl::btree_map` build faster than artpp: a
 radix splits more on deeply shared prefixes. With `std::allocator`, artpp
 builds faster than libart only on sequential keys (1.32×) and is 0.71–0.91×
-elsewhere. Reproduce with `-DARTPP_BENCHMARKS=ON` (`bench/`); the per-process
-regression gate lives in `bench/perf_gate.cpp`.
+elsewhere. Reproduce with `-DARTPP_BENCHMARKS=ON` (`bench/`); the regression
+gate is `tools/perf_gate.py`.
 
 `for_each` scans are faster than iterator scans when cache-resident; value-only
 iteration (`for_each_value` or an un-keyed iterator walk) is cheaper still.
@@ -782,11 +814,11 @@ cmake -B build -DARTPP_BENCHMARKS=ON && cmake --build build -j
 ./build/bin/artpp_bench            # [N] [scan_reps] [csv_path]
 ```
 
-`artpp_perf_gate` is the machine-calibrated artpp/libart ratio regression gate
-(`bench/perf_baseline.tsv`); run it alone on a quiet machine. It is not run in
-CI, and it measures a different configuration from the tables above (5M
-string keys, `uint32_t` values, `std::allocator`), so its ratios are not
-comparable with them.
+`tools/perf_gate.py` is the regression gate: it builds this same benchmark
+against the working tree and against a baseline commit's headers, runs the two
+interleaved, and reports paired ratios per operation, workload and allocator,
+with libart and `absl::btree_map` as the control (see `CONTRIBUTING.md`). It is
+not run in CI; run it alone on a quiet machine.
 
 ## Testing
 

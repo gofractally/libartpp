@@ -36,8 +36,31 @@ public code and this release, most of it found by the pre-release audit (#1).
   `msync` and reports write errors. Durability cost is opt-in. (The initial
   code flushed only the superblock, unconditionally, and ignored the result.)
 
+- `find(key, out)` and `contains(key)` are inlined into their caller
+  (`ARTPP_LOOKUP_INLINE`; define it empty to opt out). As an out-of-line
+  function the lookup saved and restored the caller's registers in pairs on
+  every call, and a caller that happened to keep a result-dependent value in
+  the same pair as the map's address ran its lookups at half speed (#20).
+- The stack bound of the scans and of `lower_bound` (#15) no longer costs the
+  ordinary case anything: a map whose keys are all at most 64 bytes long, and
+  every map with fixed-width keys, runs the unbounded recursion it ran before
+  the bound existed, and only a map that was given a longer key runs the
+  bounded code. The bounded code had made every scan 15-32 % and `lower_bound`
+  on string keys 3-7 % slower (#20).
+- The benchmark's timed loops call one out-of-line step per operation, which
+  folds its result into memory, so a measurement no longer depends on the
+  register allocation of the loop (#20). `artpp_bench` takes a list of
+  contestants to run as a fourth argument.
+- `tools/perf_gate.py` replaces `artpp_perf_gate` and its recorded baseline:
+  it compares the working tree with a baseline commit, same harness, runs
+  interleaved, per operation, workload and allocator. Required before a change
+  to `map.hpp` or `pool.hpp` (`CONTRIBUTING.md`).
+- `artpp_mem_probe` builds on glibc (it included an Apple-only header).
+
 ### Removed
 - `docs/sal2.md`, a design note about another project.
+- `bench/perf_gate.cpp` and `bench/perf_baseline.tsv` (a stale absolute
+  baseline); see `tools/perf_gate.py`.
 
 ### Documentation
 - Benchmark text in the README and on the website now matches the committed
@@ -45,6 +68,9 @@ public code and this release, most of it found by the pre-release audit (#1).
   faster than libart on all four workloads; in the data they are slower on
   uniform random integers, and the all-four result belongs to the default
   allocator. Insert and scan claims are corrected the same way.
+- The README no longer says `line_pool` is slower on uniform random integers
+  or blames the prefetcher: that row measured the benchmark loop's register
+  allocation (#20). The published numbers are marked as being re-measured.
 
 ### Fixed
 - `rbegin()` / `rend()` were `std::reverse_iterator` over the container's
