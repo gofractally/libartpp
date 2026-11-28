@@ -572,9 +572,45 @@ static void deep_tree_ops(int N)
    n = 0;
    for (auto it = c.begin(); it != c.end(); ++it) ++n;
    CHECK(n == size_t(N));
+   // The scans and lower_bound choose their bounded form from what the map knows about the
+   // keys it was given. That knowledge has to travel with the tree: scan a deep tree, on this
+   // small stack, after every way a tree changes hands.
+   auto scans_deep = [&](const Tree& t) {
+      size_t m = 0, wrong = 0;
+      t.for_each([&](std::string_view key, const V& v) {
+         ++m;
+         wrong += key.size() != m || !(v == chain_val<V>(int(m)));
+      });
+      CHECK(m == size_t(N) && wrong == 0);
+      m = 0;
+      t.for_each_value([&](const V& v) { ++m; wrong += !(v == chain_val<V>(int(m))); });
+      CHECK(m == size_t(N) && wrong == 0);
+      auto it = t.lower_bound(k);
+      CHECK(it != t.end() && it.key_bytes() == k);
+   };
+   scans_deep(c);            // arrived by the node-by-node clone (unequal allocators)
+   Tree d{std::move(c)};     // move construction: steals
+   CHECK(c.empty());
+   scans_deep(d);
+   Tree e{A(2)};
+   e = std::move(d);         // move assignment, equal allocators: steals
+   scans_deep(e);
+   Tree f{A(2)};
+   f.insert("b", chain_val<V>(1));
+   f.swap(e);                // swap: the deep tree is now f's, the shallow one e's
+   scans_deep(f);
+   CHECK(e.size() == 1);
+   n = 0;
+   e.for_each_value([&](const V&) { ++n; });
+   CHECK(n == 1);
+   f.clear();                // an emptied map may take the plain form again …
+   for (int i = 0; i < 40; ++i) f.insert(std::string(size_t(i + 1), 'c'), chain_val<V>(i + 1));
+   n = 0;
+   f.for_each_value([&](const V& v) { ++n; bad += !(v == chain_val<V>(int(n))); });
+   CHECK(n == 40 && bad == 0);  // … and a short-key tree scans correctly in it
    b.clear();         // teardown of the full depth …
    CHECK(b.empty() && b.begin() == b.end());
-}                     // … and again in c's destructor
+}                     // … and again in the destructors
 struct stack_job
 {
    void (*fn)(int);

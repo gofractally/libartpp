@@ -560,6 +560,15 @@ namespace detail  // implementation types & node helpers — not part of the pub
       template <class C>
       struct codec_zc_<C, std::void_t<decltype(C::zero_copy)>> : std::bool_constant<C::zero_copy> {};
       static constexpr bool codec_zero_copy = codec_zc_<codec>::value;
+      // A codec may declare `static constexpr size_t max_encoded_bytes`: no encoded key is
+      // longer. When that is at most 64 (the scans' recursion limit, walk_recursion_max) the
+      // tree can never be deep and the scans need no depth bound at all.
+      template <class C, class = void>
+      struct codec_short_ : std::false_type {};
+      template <class C>
+      struct codec_short_<C, std::void_t<decltype(C::max_encoded_bytes)>>
+          : std::bool_constant<(C::max_encoded_bytes <= 64)> {};
+      static constexpr bool short_keys_only_ = codec_short_<codec>::value;
       // The codec's name for its encoding, if it gives one (see key_codec.hpp); 0 = unknown.
       template <class C, class = void>
       struct codec_image_id_ : std::integral_constant<std::uint64_t, 0> {};
@@ -861,11 +870,12 @@ namespace detail  // implementation types & node helpers — not part of the pub
       // Move construction always steals (no allocation) — noexcept iff the allocator's move
       // is. The source is left valid-empty.
       map(map&& o) noexcept(std::is_nothrow_move_constructible_v<Allocator>)
-          : alloc_(std::move(o.alloc_)), root_(o.root_), count_(o.count_)
+          : alloc_(std::move(o.alloc_)), root_(o.root_), count_(o.count_), long_keys_(o.long_keys_)
       {
          rebase_();
-         o.root_  = packed_ptr::null();
-         o.count_ = 0;
+         o.root_      = packed_ptr::null();
+         o.count_     = 0;
+         o.long_keys_ = false;
       }
       // Move assignment per [container.requirements]: steal when the allocator propagates or
       // the allocators are equal; otherwise (unequal, non-propagating — e.g. PMR) the foreign
@@ -899,8 +909,9 @@ namespace detail  // implementation types & node helpers — not part of the pub
             {
                alloc_.artpp_adopt(o.alloc_);  // bulk image copy into OUR pool
                rebase_();
-               root_  = o.root_;  // same line index, resolved against our base
-               count_ = o.count_;
+               root_      = o.root_;  // same line index, resolved against our base
+               count_     = o.count_;
+               long_keys_ = o.long_keys_;
                o.clear();  // frees o's structure in o's own pool (trivial T: no dtors)
                return *this;
             }
@@ -909,10 +920,12 @@ namespace detail  // implementation types & node helpers — not part of the pub
             return *this;
          }
          rebase_();
-         root_    = o.root_;
-         count_   = o.count_;
-         o.root_  = packed_ptr::null();
-         o.count_ = 0;
+         root_        = o.root_;
+         count_       = o.count_;
+         long_keys_   = o.long_keys_;
+         o.root_      = packed_ptr::null();
+         o.count_     = 0;
+         o.long_keys_ = false;
          return *this;
       }
       // Attach to an already-populated pool image (e.g. after line_pool reopened a file):
@@ -933,6 +946,7 @@ namespace detail  // implementation types & node helpers — not part of the pub
          if (count == 0) return;  // root_ is null by default
          const uint32_t raw = uint32_t(root_handle);
          std::memcpy(root_.b, &raw, sizeof(root_.b));  // line_ptr is 4 bytes: reconstruct the root
+         long_keys_ = true;  // nothing records the image's key lengths: assume a deep tree
       }
 
       // What this instantiation tells a persistent image about itself: everything the bytes of
@@ -972,7 +986,8 @@ namespace detail  // implementation types & node helpers — not part of the pub
          if (count == 0) return;
          const uint32_t raw = uint32_t(root_handle);
          std::memcpy(root_.b, &raw, sizeof(root_.b));
-         count_ = size_type(count);
+         count_     = size_type(count);
+         long_keys_ = true;  // the image does not record its key lengths: assume a deep tree
       }
       // Record this tree as the content of the allocator's persistent image: what a later
       // attach — in this process or another — gets back. Everything the map holds at this
@@ -1056,8 +1071,14 @@ namespace detail  // implementation types & node helpers — not part of the pub
       {
          scratch_t ks_;
          std::string_view key = enc_(k, ks_);
-         if (key.size() > max_key_bytes)  // u16 length fields would silently truncate
-            throw std::length_error("artpp::map: encoded key exceeds max_key_bytes (65535)");
+         // One compare for an ordinary key, as before: the length limit sits behind it.
+         if constexpr (!short_keys_only_)
+            if (key.size() > walk_recursion_max)
+            {
+               if (key.size() > max_key_bytes)  // u16 length fields would silently truncate
+                  throw std::length_error("artpp::map: encoded key exceeds max_key_bytes (65535)");
+               long_keys_ = true;  // the scans must bound their recursion from now on
+            }
          return insert_descend_<Assign>(key, std::forward<VF>(v));
       }
       // Can a prefix node of `pl` bytes above `nx` live in nx's header cacheline instead?
@@ -2221,9 +2242,39 @@ namespace detail  // implementation types & node helpers — not part of the pub
          // positioned directly at a qualifying terminal, false if it left the frame stack
          // such that a subsequent seek_() yields the bound (next-greater leftmost, or the
          // next sibling after an all-less subtree). `upper`: strict (first key > key).
+         //
+         // Stack: the path may be max_key_bytes levels deep, so the descent must not cost a call
+         // frame per level without limit. It is written once (descend_lb_body_) and
+         // instantiated twice. The hot form follows a child by a TAIL CALL to itself, which is
+         // what this code was tuned as: the compiler turns it into a jump whose state sits in
+         // the argument registers. A tail call is only an optimization, though (one of the
+         // three stays a real call even at -O3, and none is eliminated at -O0), so that form
+         // is used only on a tree that cannot be deep (map::deep_possible_: no key longer than
+         // walk_recursion_max bytes, hence no path longer than that many frames). Any other
+         // tree takes the second form, an explicit loop. Measured (issue #20): the loop is
+         // 3-7 % slower on string keys, and a depth check in the tail-call form cost 3 % on
+         // clustered keys; the tail-call form with no check is the June code.
          bool descend_lb_(packed_ptr cur, std::string_view key, size_t depth, bool upper)
          {
-            for (;;)  // a loop, not recursion: the path may be max_key_bytes levels deep
+            if (t_->deep_possible_()) [[unlikely]] return descend_lb_body_<true>(cur, key, depth, upper);
+            return descend_lb_body_<false>(cur, key, depth, upper);
+         }
+// Follow `CH` at key depth `ND`: the next turn of the loop, or the tail call.
+#define ARTPP_LB_INTO(CH, ND)                                                    \
+   {                                                                             \
+      if constexpr (Loop)                                                        \
+      {                                                                          \
+         cur   = (CH);                                                           \
+         depth = (ND);                                                           \
+         continue;                                                               \
+      }                                                                          \
+      else                                                                       \
+         return descend_lb_body_<false>((CH), key, (ND), upper);                 \
+   }
+         template <bool Loop>
+         bool descend_lb_body_(packed_ptr cur, std::string_view key, size_t depth, bool upper)
+         {
+            for (;;)  // turns only when Loop; otherwise every arm returns
             {
                const K k = cur.tag();
                if (k == K::value_ptr)
@@ -2272,9 +2323,7 @@ namespace detail  // implementation types & node helpers — not part of the pub
                   if (c == PP.size())  // prefix matched → descend the single child
                   {
                      stk_.push_back(Frame{cur, 1, 0, 0});
-                     cur = pn_next<Ptr>(const_cast<char*>(P));
-                     depth += c;
-                     continue;
+                     ARTPP_LB_INTO(pn_next<Ptr>(const_cast<char*>(P)), depth + c)
                   }
                   if (c == R.size() || uint8_t(PP[c]) > uint8_t(R[c]))
                   {
@@ -2299,10 +2348,8 @@ namespace detail  // implementation types & node helpers — not part of the pub
                   const int lb = sl16_lb(s, q);
                   if (key.size() - depth >= 2 && lb < s->rh.hdr.nbranch && s->stems[lb] == q)
                   {
-                     stk_.push_back(Frame{cur, lb + 1, 0, 0});  // exact stem → recurse; resume after it
-                     cur = s->branch[lb];
-                     depth += 2;
-                     continue;
+                     stk_.push_back(Frame{cur, lb + 1, 0, 0});  // exact stem → descend; resume after it
+                     ARTPP_LB_INTO(s->branch[lb], depth + 2)
                   }
                   stk_.push_back(Frame{cur, lb, 0, 0});  // seek_ yields stems from the lower-bound index
                   return false;
@@ -2354,14 +2401,13 @@ namespace detail  // implementation types & node helpers — not part of the pub
                if (!child.is_null())  // exact child → follow the key deeper
                {
                   stk_.push_back(Frame{cur, byte + 1, 0, 0});
-                  cur = child;
-                  ++depth;
-                  continue;
+                  ARTPP_LB_INTO(child, depth + 1)
                }
                stk_.push_back(Frame{cur, byte, 0, 0});  // no exact child → seek_ takes next-greater leftmost
                return false;
             }
          }
+#undef ARTPP_LB_INTO
 
          // ── reverse stepping ───────────────────────────────────────────────────
          bool prev_child_(packed_ptr node, int from, uint8_t& ob, packed_ptr& oc) const
@@ -3043,7 +3089,8 @@ namespace detail  // implementation types & node helpers — not part of the pub
       {
          if (root_.is_null()) return;
          key_buf kb;
-         walk_(root_, kb, f);
+         if (deep_possible_()) walk_(root_, kb, f, walk_counted_{});
+         else                  walk_(root_, kb, f, walk_free_{});
       }
 
       // Ordered value-only scan: visits each value in ascending key order WITHOUT
@@ -3054,7 +3101,9 @@ namespace detail  // implementation types & node helpers — not part of the pub
       void for_each_value(F&& f) const
          requires(HasValue)
       {
-         if (!root_.is_null()) walk_v_(root_, f);
+         if (root_.is_null()) return;
+         if (deep_possible_()) walk_v_(root_, f, walk_counted_{});
+         else                  walk_v_(root_, f, walk_free_{});
       }
 
       // ── bucket engine (gated; trivially-copyable T) ─────────────────────────────
@@ -4041,8 +4090,9 @@ namespace detail  // implementation types & node helpers — not part of the pub
       void clear() noexcept
       {
          free_all_(root_);
-         root_  = packed_ptr::null();
-         count_ = 0;
+         root_      = packed_ptr::null();
+         count_     = 0;
+         long_keys_ = false;  // an empty tree is not deep
       }
       void swap(map& o) noexcept(std::allocator_traits<Allocator>::is_always_equal::value)
       {
@@ -4055,6 +4105,7 @@ namespace detail  // implementation types & node helpers — not part of the pub
          o.rebase_();
          swap(root_, o.root_);
          swap(count_, o.count_);
+         swap(long_keys_, o.long_keys_);
       }
       // Non-member ADL swap (hidden friend) — found by generic code / std::ranges::swap.
       friend void swap(map& a, map& b) noexcept(noexcept(a.swap(b))) { a.swap(b); }
@@ -4461,22 +4512,50 @@ namespace detail  // implementation types & node helpers — not part of the pub
       }
       // The recursive scans (for_each / for_each_value / operator=='s structural walk) recurse
       // once per tree LEVEL, and a tree may be max_key_bytes levels deep. They are fast because
-      // they recurse, so they keep doing so for the first walk_recursion_max levels — far more
-      // than any ordinary tree has — and hand a deeper subtree to the iterator, whose descent
-      // stack lives on the heap. Stack use is therefore bounded by a constant.
+      // they recurse, and their stack use is bounded by a constant all the same:
+      //
+      //  * A level consumes at least one key byte, so a tree whose keys are all at most
+      //    walk_recursion_max bytes long is at most walk_recursion_max + 1 levels deep. Such a
+      //    tree (deep_possible_() == false: every fixed-width key type, and any other map until
+      //    a longer key is inserted) is scanned by the PLAIN recursion: no level counter, no
+      //    check, nothing per level that the unbounded recursion did not have (walk_free_).
+      //  * A tree that may be deeper is scanned by the same code carrying its level
+      //    (walk_counted_): a node that has children compares the level once on entry and hands
+      //    a subtree at walk_recursion_max to the iterator, whose descent stack lives on the
+      //    heap. That deep path is a separate cold function, so the iterator costs the
+      //    recursion no registers, no stack and no code in its loops.
+      //
+      // Measured on the benchmark's scans (issue #20): the level counter alone costs 2-14 %
+      // (one more callee-saved register pair per frame), and a fallback inlined at every child
+      // visit cost 15-32 %. Hence two instantiations of one body, chosen once per scan.
       static constexpr unsigned walk_recursion_max = 64;
-      template <class F>
-      void walk_v_child_(packed_ptr ch, F& f, unsigned lvl) const
+      struct walk_free_  // carries nothing: an empty argument, no register, no instruction
       {
-         if (lvl < walk_recursion_max) { walk_v_(ch, f, lvl + 1); return; }
-         for (const_iterator it(this, ch); !it.end_; ++it) f(it.val_ref_());
+         constexpr walk_free_ next() const noexcept { return {}; }
+         constexpr bool       deep() const noexcept { return false; }
+      };
+      struct walk_counted_
+      {
+         unsigned             lvl = 0;
+         constexpr walk_counted_ next() const noexcept { return {lvl + 1}; }
+         constexpr bool          deep() const noexcept { return lvl >= walk_recursion_max; }
+      };
+      // True when a key longer than walk_recursion_max bytes may be in the tree.
+      bool deep_possible_() const noexcept
+      {
+         if constexpr (short_keys_only_) return false;
+         else                            return long_keys_;
       }
       template <class F>
-      void walk_child_(packed_ptr ch, key_buf& key, F& f, unsigned lvl) const
+      [[gnu::noinline, gnu::cold]] void walk_v_deep_(packed_ptr cur, F& f) const
       {
-         if (lvl < walk_recursion_max) { walk_(ch, key, f, lvl + 1); return; }
-         const size_t base = key.len;  // the path down to `ch`; the iterator's keys are relative to ch
-         for (const_iterator it(this, ch); !it.end_; ++it)
+         for (const_iterator it(this, cur); !it.end_; ++it) f(it.val_ref_());
+      }
+      template <class F>
+      [[gnu::noinline, gnu::cold]] void walk_deep_(packed_ptr cur, key_buf& key, F& f) const
+      {
+         const size_t base = key.len;  // the path down to `cur`; the iterator's keys are relative to cur
+         for (const_iterator it(this, cur); !it.end_; ++it)
          {
             if (it.full_str_)  // a leaf that stores its whole key: already absolute
             {
@@ -4491,8 +4570,8 @@ namespace detail  // implementation types & node helpers — not part of the pub
          key.len = base;
       }
       // Value-only DFS (no key assembly) backing for_each_value.
-      template <class F>
-      void walk_v_(packed_ptr cur, F& f, unsigned lvl = 0) const
+      template <class F, class Lv>
+      void walk_v_(packed_ptr cur, F& f, Lv lvl) const
       {
          const K k = cur.tag();
          switch (k)
@@ -4504,7 +4583,8 @@ namespace detail  // implementation types & node helpers — not part of the pub
                if constexpr (inlineable) { raw_value_ tmp; unpack_inline(cur, tmp); f(static_cast<const T&>(tmp.ref())); }
                return;
             case K::prefix_node:
-               walk_v_child_(pn_next<Ptr>(static_cast<char*>(deref_(cur))), f, lvl);
+               if (lvl.deep()) [[unlikely]] { walk_v_deep_(cur, f); return; }
+               walk_v_(pn_next<Ptr>(static_cast<char*>(deref_(cur))), f, lvl.next());
                return;
             case K::bucket:
                if constexpr (bucketable)
@@ -4516,9 +4596,10 @@ namespace detail  // implementation types & node helpers — not part of the pub
                return;
             default:
             {
+               if (lvl.deep()) [[unlikely]] { walk_v_deep_(cur, f); return; }
                const router_hdr* rh = static_cast<const router_hdr*>(deref_(cur));
                if (!rh->term.is_null()) { raw_value_ tmp; f(*val_of_(rh->term, tmp)); }
-               auto recurse = [&](uint8_t, packed_ptr ch) { walk_v_child_(ch, f, lvl); };
+               auto recurse = [&](uint8_t, packed_ptr ch) { walk_v_(ch, f, lvl.next()); };
                switch (k)
                {
                   case K::setlist_u8:
@@ -4527,14 +4608,14 @@ namespace detail  // implementation types & node helpers — not part of the pub
                      const int      n = s->rh.hdr.nbranch;
                      for (int i = 0; i < n; ++i)
                         if (sl_is_inline(s, i)) f(static_cast<const T&>(*leaf_val(sl_inline_leaf(s, i))));
-                        else                    walk_v_child_(s->branch[i], f, lvl);
+                        else                    walk_v_(s->branch[i], f, lvl.next());
                      break;
                   }
                   case K::setlist_u16:  // wide router (2 bytes/hop) — must be walked like any other
                   {
                      const setlist16* s = static_cast<const setlist16*>(deref_(cur));
                      const int        n = s->rh.hdr.nbranch;
-                     for (int i = 0; i < n; ++i) walk_v_child_(s->branch[i], f, lvl);
+                     for (int i = 0; i < n; ++i) walk_v_(s->branch[i], f, lvl.next());
                      break;
                   }
                   case K::c2: cnode_for_each(static_cast<const cnode<2>*>(deref_(cur)), recurse); break;
@@ -4546,7 +4627,7 @@ namespace detail  // implementation types & node helpers — not part of the pub
                      for (int byte = 0; byte < 256; ++byte)
                      {
                         packed_ptr ch = full_find(fn, uint8_t(byte));
-                        if (!ch.is_null()) walk_v_child_(ch, f, lvl);
+                        if (!ch.is_null()) walk_v_(ch, f, lvl.next());
                      }
                      break;
                   }
@@ -4559,9 +4640,9 @@ namespace detail  // implementation types & node helpers — not part of the pub
       // Recursive in-order DFS backing for_each. Enumerates children directly: setlist
       // by its sorted bytes[], cnode via cnode_for_each (ctz bitmap walk), node_full by
       // a single 0..255 pass, buckets by their sorted index (bkt_index_sorted_). `key`
-      // grows on descent and the length is reset on return. Depth-limited: see walk_child_.
-      template <class F>
-      void walk_(packed_ptr cur, key_buf& key, F& f, unsigned lvl = 0) const
+      // grows on descent and the length is reset on return. Depth-limited: see walk_deep_.
+      template <class F, class Lv>
+      void walk_(packed_ptr cur, key_buf& key, F& f, Lv lvl) const
       {
          const K k = cur.tag();
          switch (k)
@@ -4594,10 +4675,11 @@ namespace detail  // implementation types & node helpers — not part of the pub
                return;
             case K::prefix_node:
             {
+               if (lvl.deep()) [[unlikely]] { walk_deep_(cur, key, f); return; }
                char*        P = static_cast<char*>(deref_(cur));
                const size_t b = key.len;
                key.append(pn_pfx<Ptr>(P), pn_plen(P));
-               walk_child_(pn_next<Ptr>(P), key, f, lvl);
+               walk_(pn_next<Ptr>(P), key, f, lvl.next());
                key.len = b;
                return;
             }
@@ -4617,6 +4699,7 @@ namespace detail  // implementation types & node helpers — not part of the pub
                return;
             default:  // routers
             {
+               if (lvl.deep()) [[unlikely]] { walk_deep_(cur, key, f); return; }
                const router_hdr* rh   = static_cast<const router_hdr*>(deref_(cur));
                const size_t      base = key.len;
                if (k == K::setlist_u8 && rh->hdr.prefix_len)
@@ -4628,7 +4711,7 @@ namespace detail  // implementation types & node helpers — not part of the pub
                   call_val_(key.view(), rh->term, f);  // key ends here (path + prefix)
                auto recurse = [&](uint8_t byte, packed_ptr ch) {
                   key.push(byte);
-                  walk_child_(ch, key, f, lvl);
+                  walk_(ch, key, f, lvl.next());
                   key.len = cb;
                };
                switch (k)
@@ -4658,7 +4741,7 @@ namespace detail  // implementation types & node helpers — not part of the pub
                         const uint16_t st = s->stems[i];
                         key.push(uint8_t(st >> 8));
                         key.push(uint8_t(st & 0xFF));
-                        walk_child_(s->branch[i], key, f, lvl);
+                        walk_(s->branch[i], key, f, lvl.next());
                         key.len = cb;
                      }
                      break;
@@ -5986,8 +6069,9 @@ namespace detail  // implementation types & node helpers — not part of the pub
             }
          }
          g.release();
-         root_  = root;
-         count_ = o.count_;
+         root_      = root;
+         count_     = o.count_;
+         long_keys_ = o.long_keys_;
       }
       // Shallow clone of a router (setlist / cN / node_full): the memcpy preserves the edge
       // directory (sorted bytes / presence bitmaps / direct slots, and a setlist's inline-leaf
@@ -6254,6 +6338,11 @@ namespace detail  // implementation types & node helpers — not part of the pub
       [[no_unique_address]] std::conditional_t<indexed, const std::byte*, no_base_t> tbase_{};
       packed_ptr                      root_  = packed_ptr::null();
       size_t                          count_ = 0;
+      // A key longer than walk_recursion_max bytes has been inserted (so the tree may be deeper
+      // than the plain recursive scans allow; see deep_possible_). Set by insert_, the only way
+      // a key enters a tree; travels with the tree (move, swap, clone); an attached image is
+      // assumed deep. Always false for a codec with short fixed-width keys.
+      bool                            long_keys_ = false;
    };
 }  // namespace detail
 

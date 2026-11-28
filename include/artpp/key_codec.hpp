@@ -119,6 +119,9 @@ namespace artpp
       {
          char b[sizeof(U)];
       };
+      // Every encoded key has exactly this many bytes. A codec that declares it lets the map
+      // know at compile time that its tree cannot be deeper than that (see map::deep_possible_).
+      static constexpr std::size_t max_encoded_bytes = sizeof(U);
       static constexpr U to_be(U u) noexcept  // host -> big-endian
       {
          if constexpr (std::endian::native == std::endian::little)
