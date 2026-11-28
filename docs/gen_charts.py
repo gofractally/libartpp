@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Generate the site's benchmark SVGs from a bench results.csv.
 
-Usage: python3 docs/gen_charts.py build/results_site.csv docs/charts
+Usage: python3 docs/gen_charts.py docs/results-m5.csv docs/charts ["Apple M5 Max"]
+The optional third argument names the machine; it is printed in each chart's
+subtitle. docs/bench/2026-11-28/summary.py runs this for both published machines.
 Reads rows of (contestant, workload, op, n, ns_per_op) and emits one
 horizontal-bar SVG per (workload, op) the site embeds. Lower is better;
 artpp variants carry the accent gradient, everything else the cool grays.
@@ -113,6 +115,7 @@ def chart(title: str, sub: str, rows: list[tuple[str, float | None]], out: Path)
 
 def main() -> None:
     src, outdir = Path(sys.argv[1]), Path(sys.argv[2])
+    machine = sys.argv[3] + " · " if len(sys.argv) > 3 else ""
     outdir.mkdir(parents=True, exist_ok=True)
     data: dict[tuple[str, str], dict[str, float]] = {}
     with src.open() as f:
@@ -127,7 +130,7 @@ def main() -> None:
         # (libart has no ordered-positioning API). Other ops only show contestants present.
         names = ORDER if key[1] == "lbound" else [c for c in ORDER if c in present]
         rows = [(c, present.get(c)) for c in names]
-        chart(title, SUBS.get(key[1], "ns / op, lower is better"), rows, outdir / f"{key[0]}_{key[1]}.svg")
+        chart(title, machine + SUBS.get(key[1], "ns / op, lower is better"), rows, outdir / f"{key[0]}_{key[1]}.svg")
         made += 1
     print(f"wrote {made} charts to {outdir}")
 

@@ -3,12 +3,42 @@
 Notable changes to libart++. Versions follow [semantic versioning](https://semver.org);
 before 1.0 a minor version may change the API.
 
-## 0.1.0
+## 0.1.0 — 2026-11-28
 
 The first release: `artpp::map`, `artpp::set`, `artpp::line_pool`, the key
 codecs, the test suite, the benchmark suite and the website. Nothing was
 tagged before it; the entries below record what changed between the initial
 public code and this release, most of it found by the pre-release audit (#1).
+
+### Performance findings
+- **One lookup, two speeds (#20).** The same lookup code on the same tree ran
+  at two speeds, the slower about half the faster, depending only on the
+  register allocation of the loop that called it. `find` was an out-of-line
+  function that saves and reloads the caller's callee-saved registers in
+  pairs; when the compiler kept a value that depends on the previous lookup's
+  result in the same pair as the map's address, consecutive lookups could no
+  longer overlap in the out-of-order window. The June benchmark row that
+  showed `line_pool` slower than libart on uniform random integers was this
+  effect and not a property of `line_pool`. `find(key, out)` and
+  `contains(key)` are now inlined into their caller (see Changed).
+  `lower_bound` and the iterators are still out-of-line functions, so a
+  caller's loop that accumulates their results in a register can still land in
+  the slow state.
+- **Scans and `lower_bound` restored (#20).** The stack bound added for deep
+  trees (#15) had slowed every scan and `lower_bound` on string keys; maps
+  whose keys are at most 64 bytes long run the earlier code again (see
+  Changed), and the `lower_bound` descent probes a setlist inline.
+- **A performance gate.** `tools/perf_gate.py` compares the working tree with
+  a baseline commit using one harness, interleaved runs and paired ratios,
+  with libart and `absl::btree_map` as the control. It is required before a
+  change to `map.hpp` or `pool.hpp` (see Changed, and `CONTRIBUTING.md`).
+- **Benchmarks on two machines.** The published numbers were measured again on
+  the release code, on an Apple M5 Max and on an x86-64 Linux server (AMD
+  EPYC-Turin), several runs each: the main suite, 32-byte keys including
+  unodb, and `artpp::set`. On the x86-64 server artpp is slower than libart on
+  lookups of uniform random integers and on misses for clustered, uniform and
+  sequential keys; the cause is not yet known. The README section
+  "Performance" has the tables, including every cell where artpp is slower.
 
 
 ### Added
@@ -59,18 +89,32 @@ public code and this release, most of it found by the pre-release audit (#1).
 
 ### Removed
 - `docs/sal2.md`, a design note about another project.
+- `docs/results.csv` (the June 2026 run), replaced by `docs/results-m5.csv` and
+  `docs/results-x86.csv`; `docs/gen_buffer_charts.py` and the charts of the
+  June 2026 runs at 1M to 100M 32-byte keys, which were not repeated for this
+  release.
 - `bench/perf_gate.cpp` and `bench/perf_baseline.tsv` (a stale absolute
   baseline); see `tools/perf_gate.py`.
 
 ### Documentation
 - Benchmark text in the README and on the website now matches the committed
-  data (`docs/results.csv`). The earlier text claimed `line_pool` lookups were
+  data (`docs/results.csv`, the June 2026 run). The earlier text claimed `line_pool` lookups were
   faster than libart on all four workloads; in the data they are slower on
   uniform random integers, and the all-four result belongs to the default
   allocator. Insert and scan claims are corrected the same way.
 - The README no longer says `line_pool` is slower on uniform random integers
   or blames the prefetcher: that row measured the benchmark loop's register
-  allocation (#20). The published numbers are marked as being re-measured.
+  allocation (#20).
+- Every benchmark number in the README, on the website and in
+  `docs/RELEASE-0.1.0.md` is generated from the raw output of the runs, which
+  is kept in `docs/bench/2026-11-28` with the script that summarizes it
+  (`summary.py`; `--check` verifies that the documents match the data). The
+  website shows charts for both machines.
+- New README section "Compared with other radix trees": what the C++ API adds
+  over libart and what libart has that artpp does not, where artpp is more
+  general than unodb and art_map and where unodb offers more, each with the
+  measured figures. There is no measurement against art_map and no speed
+  claim against it.
 
 ### Fixed
 - `rbegin()` / `rend()` were `std::reverse_iterator` over the container's

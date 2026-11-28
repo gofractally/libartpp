@@ -1,0 +1,16 @@
+artpp::set vs absl::btree_set vs std::set  (min-of-7 shuffled probe, counting allocator)
+
+== random 16B (N=2000000) ==
+  artpp::set       find   246.6 ns   insert  271.9 ns     94.3 B/key
+  absl::btree_set  find  1046.4 ns   insert  308.5 ns     35.4 B/key   (find 4.2x)
+  std::set         find  2130.1 ns   insert  573.6 ns     64.0 B/key   (find 8.6x)
+
+== random alnum 16B (N=2000000) ==
+  artpp::set       find   318.8 ns   insert  291.6 ns     41.0 B/key
+  absl::btree_set  find  1090.4 ns   insert  269.1 ns     35.4 B/key   (find 3.4x)
+  std::set         find  1804.3 ns   insert  602.8 ns     64.0 B/key   (find 5.7x)
+
+== short 3-7B (N=1788476) ==
+  artpp::set       find   161.1 ns   insert   89.6 ns     26.4 B/key
+  absl::btree_set  find   627.6 ns   insert   84.3 ns     35.4 B/key   (find 3.9x)
+  std::set         find  1242.5 ns   insert  373.2 ns     64.0 B/key   (find 7.7x)

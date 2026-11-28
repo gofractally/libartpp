@@ -1,0 +1,9 @@
+32-byte buffer keys  N=10000000  (ns/op, min of 5 reps; ord-scan = ns/elem)
+                             insert        hit     ord-scan    lower_bnd
+    artpp::map (line_pool)      240.4      211.4        59.72        361.2
+    artpp::map (std::alloc)      381.3      218.7        55.04        380.5
+    libart                    665.3      165.3        43.06          n/a
+    absl::btree_map          1914.0     1888.0        43.33       2049.6
+    std::map                 2154.6     3274.5       210.11       3377.4
+    std::unordered_map       1092.9      280.6          n/a          n/a
+    art_map                     —        —          —          —   (key > 16 B: does not compile)

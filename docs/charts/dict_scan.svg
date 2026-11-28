@@ -1,23 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 334" font-family="ui-sans-serif, system-ui, sans-serif" role="img" aria-label="Full ordered scan — dictionary words">
 <defs><linearGradient id="hot" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#22d3ee"/><stop offset="1" stop-color="#34d399"/></linearGradient><linearGradient id="hot2" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#34d399"/><stop offset="1" stop-color="#a3e635"/></linearGradient></defs>
 <text x="14" y="28" font-size="17" font-weight="600" fill="#e6edf6">Full ordered scan — dictionary words</text>
-<text x="14" y="46" font-size="11.5" fill="#8da3bf">ns / element, lower is better · one full in-order traversal</text>
+<text x="14" y="46" font-size="11.5" fill="#8da3bf">Apple M5 Max · ns / element, lower is better · one full in-order traversal</text>
 <text x="180" y="73.0" font-size="13" font-weight="600" fill="#e6edf6" text-anchor="end">artpp::map</text>
-<rect x="190" y="54" width="473.0" height="30" rx="6" fill="url(#hot)"/>
-<text x="670.9852744310576" y="73.0" font-size="13" fill="#e6edf6">7.3</text>
+<rect x="190" y="54" width="484.0" height="30" rx="6" fill="url(#hot)"/>
+<text x="682.0" y="73.0" font-size="13" fill="#e6edf6">8.4</text>
 <text x="180" y="117.0" font-size="13" font-weight="600" fill="#e6edf6" text-anchor="end">artpp::map&lt;buckets&gt;</text>
-<rect x="190" y="98" width="167.8" height="30" rx="6" fill="url(#hot2)"/>
-<text x="365.81258366800535" y="117.0" font-size="13" fill="#e6edf6">2.6</text>
+<rect x="190" y="98" width="156.2" height="30" rx="6" fill="url(#hot2)"/>
+<text x="354.16607354685647" y="117.0" font-size="13" fill="#e6edf6">2.7</text>
 <text x="180" y="161.0" font-size="13" font-weight="400" fill="#b7c5d8" text-anchor="end">artpp::map (std::allocator)</text>
-<rect x="190" y="142" width="484.0" height="30" rx="6" fill="#3f8f86"/>
-<text x="682.0" y="161.0" font-size="13" fill="#e6edf6">7.5</text>
+<rect x="190" y="142" width="465.1" height="30" rx="6" fill="#3f8f86"/>
+<text x="663.0533807829181" y="161.0" font-size="13" fill="#e6edf6">8.1</text>
 <text x="180" y="205.0" font-size="13" font-weight="400" fill="#b7c5d8" text-anchor="end">libart</text>
-<rect x="190" y="186" width="398.5" height="30" rx="6" fill="#5e97d0"/>
-<text x="596.4738955823293" y="205.0" font-size="13" fill="#e6edf6">6.2</text>
+<rect x="190" y="186" width="360.6" height="30" rx="6" fill="#5e97d0"/>
+<text x="558.5599051008304" y="205.0" font-size="13" fill="#e6edf6">6.3</text>
 <text x="180" y="249.0" font-size="13" font-weight="400" fill="#b7c5d8" text-anchor="end">absl::btree_map</text>
-<rect x="190" y="230" width="68.0" height="30" rx="6" fill="#7587a3"/>
-<text x="266.03212851405624" y="249.0" font-size="13" fill="#e6edf6">1.1</text>
+<rect x="190" y="230" width="58.0" height="30" rx="6" fill="#7587a3"/>
+<text x="255.98813760379596" y="249.0" font-size="13" fill="#e6edf6">1.0</text>
 <text x="180" y="293.0" font-size="13" font-weight="400" fill="#b7c5d8" text-anchor="end">std::map</text>
-<rect x="190" y="274" width="353.1" height="30" rx="6" fill="#4a5a73"/>
-<text x="551.1191432396251" y="293.0" font-size="13" fill="#e6edf6">5.5</text>
+<rect x="190" y="274" width="273.9" height="30" rx="6" fill="#4a5a73"/>
+<text x="471.864768683274" y="293.0" font-size="13" fill="#e6edf6">4.8</text>
 </svg>

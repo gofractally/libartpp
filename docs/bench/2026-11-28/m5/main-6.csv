@@ -1,0 +1,141 @@
+contestant,workload,op,n,ns_per_op
+artpp::map,dict,insert,235976,94.88
+artpp::map,dict,hit,235976,107.72
+artpp::map,dict,miss,235976,38.50
+artpp::map,dict,lbound,235976,81.61
+artpp::map,dict,scan,1179880,8.52
+artpp::map,dict,erase,117988,211.42
+artpp::map<buckets>,dict,insert,235976,95.89
+artpp::map<buckets>,dict,hit,235976,99.46
+artpp::map<buckets>,dict,miss,235976,37.73
+artpp::map<buckets>,dict,lbound,235976,72.26
+artpp::map<buckets>,dict,scan,1179880,2.75
+artpp::map<buckets>,dict,erase,117988,180.02
+artpp::map (std::allocator),dict,insert,235976,118.89
+artpp::map (std::allocator),dict,hit,235976,109.83
+artpp::map (std::allocator),dict,miss,235976,40.89
+artpp::map (std::allocator),dict,lbound,235976,87.68
+artpp::map (std::allocator),dict,scan,1179880,8.03
+artpp::map (std::allocator),dict,erase,117988,223.73
+libart,dict,insert,235976,82.57
+libart,dict,hit,235976,126.10
+libart,dict,miss,235976,51.16
+libart,dict,scan,1179880,6.22
+libart,dict,erase,117988,187.53
+absl::btree_map,dict,insert,235976,74.22
+absl::btree_map,dict,hit,235976,193.62
+absl::btree_map,dict,miss,235976,83.58
+absl::btree_map,dict,lbound,235976,81.21
+absl::btree_map,dict,scan,1179880,1.01
+absl::btree_map,dict,erase,117988,240.42
+std::map,dict,insert,235976,128.33
+std::map,dict,hit,235976,236.23
+std::map,dict,miss,235976,82.22
+std::map,dict,lbound,235976,79.47
+std::map,dict,scan,1179880,5.13
+std::map,dict,erase,117988,370.14
+artpp::map,clustered,insert,884615,195.38
+artpp::map,clustered,hit,884615,135.23
+artpp::map,clustered,miss,884615,105.04
+artpp::map,clustered,lbound,884615,223.64
+artpp::map,clustered,scan,4423075,19.14
+artpp::map,clustered,erase,442308,321.90
+artpp::map<buckets>,clustered,insert,884615,209.57
+artpp::map<buckets>,clustered,hit,884615,179.91
+artpp::map<buckets>,clustered,miss,884615,146.19
+artpp::map<buckets>,clustered,lbound,884615,243.00
+artpp::map<buckets>,clustered,scan,4423075,8.90
+artpp::map<buckets>,clustered,erase,442308,294.75
+artpp::map (std::allocator),clustered,insert,884615,212.92
+artpp::map (std::allocator),clustered,hit,884615,141.33
+artpp::map (std::allocator),clustered,miss,884615,103.56
+artpp::map (std::allocator),clustered,lbound,884615,224.71
+artpp::map (std::allocator),clustered,scan,4423075,20.32
+artpp::map (std::allocator),clustered,erase,442308,326.00
+libart,clustered,insert,884615,237.42
+libart,clustered,hit,884615,189.03
+libart,clustered,miss,884615,135.88
+libart,clustered,scan,4423075,16.98
+libart,clustered,erase,442308,315.86
+absl::btree_map,clustered,insert,884615,285.01
+absl::btree_map,clustered,hit,884615,334.91
+absl::btree_map,clustered,miss,884615,293.92
+absl::btree_map,clustered,lbound,884615,282.85
+absl::btree_map,clustered,scan,4423075,9.47
+absl::btree_map,clustered,erase,442308,354.84
+std::map,clustered,insert,884615,450.91
+std::map,clustered,hit,884615,559.32
+std::map,clustered,miss,884615,376.22
+std::map,clustered,lbound,884615,364.09
+std::map,clustered,scan,4423075,69.02
+std::map,clustered,erase,442308,733.61
+artpp::map,uniform,insert,1000000,54.84
+artpp::map,uniform,hit,1000000,44.67
+artpp::map,uniform,miss,1000000,17.15
+artpp::map,uniform,lbound,1000000,114.01
+artpp::map,uniform,scan,5000000,16.01
+artpp::map,uniform,erase,500000,123.61
+artpp::map<buckets>,uniform,insert,1000000,64.00
+artpp::map<buckets>,uniform,hit,1000000,42.74
+artpp::map<buckets>,uniform,miss,1000000,29.82
+artpp::map<buckets>,uniform,lbound,1000000,104.61
+artpp::map<buckets>,uniform,scan,5000000,3.88
+artpp::map<buckets>,uniform,erase,500000,138.89
+artpp::map (std::allocator),uniform,insert,1000000,60.57
+artpp::map (std::allocator),uniform,hit,1000000,44.72
+artpp::map (std::allocator),uniform,miss,1000000,18.27
+artpp::map (std::allocator),uniform,lbound,1000000,116.13
+artpp::map (std::allocator),uniform,scan,5000000,20.17
+artpp::map (std::allocator),uniform,erase,500000,274.77
+libart,uniform,insert,1000000,98.75
+libart,uniform,hit,1000000,59.40
+libart,uniform,miss,1000000,22.44
+libart,uniform,scan,5000000,14.60
+libart,uniform,erase,500000,139.04
+absl::btree_map,uniform,insert,1000000,111.90
+absl::btree_map,uniform,hit,1000000,118.06
+absl::btree_map,uniform,miss,1000000,104.73
+absl::btree_map,uniform,lbound,1000000,112.34
+absl::btree_map,uniform,scan,5000000,2.74
+absl::btree_map,uniform,erase,500000,118.19
+std::map,uniform,insert,1000000,233.32
+std::map,uniform,hit,1000000,207.57
+std::map,uniform,miss,1000000,205.85
+std::map,uniform,lbound,1000000,207.77
+std::map,uniform,scan,5000000,66.49
+std::map,uniform,erase,500000,450.09
+artpp::map,sequential,insert,1000000,9.78
+artpp::map,sequential,hit,1000000,26.95
+artpp::map,sequential,miss,1000000,5.06
+artpp::map,sequential,lbound,1000000,16.46
+artpp::map,sequential,scan,5000000,1.63
+artpp::map,sequential,erase,500000,75.78
+artpp::map<buckets>,sequential,insert,1000000,34.97
+artpp::map<buckets>,sequential,hit,1000000,56.38
+artpp::map<buckets>,sequential,miss,1000000,5.51
+artpp::map<buckets>,sequential,lbound,1000000,26.93
+artpp::map<buckets>,sequential,scan,5000000,9.30
+artpp::map<buckets>,sequential,erase,500000,115.75
+artpp::map (std::allocator),sequential,insert,1000000,14.13
+artpp::map (std::allocator),sequential,hit,1000000,36.80
+artpp::map (std::allocator),sequential,miss,1000000,5.97
+artpp::map (std::allocator),sequential,lbound,1000000,16.29
+artpp::map (std::allocator),sequential,scan,5000000,1.98
+artpp::map (std::allocator),sequential,erase,500000,85.76
+libart,sequential,insert,1000000,18.88
+libart,sequential,hit,1000000,50.58
+libart,sequential,miss,1000000,6.72
+libart,sequential,scan,5000000,1.70
+libart,sequential,erase,500000,102.13
+absl::btree_map,sequential,insert,1000000,29.63
+absl::btree_map,sequential,hit,1000000,93.03
+absl::btree_map,sequential,miss,1000000,27.01
+absl::btree_map,sequential,lbound,1000000,27.97
+absl::btree_map,sequential,scan,5000000,0.73
+absl::btree_map,sequential,erase,500000,103.00
+std::map,sequential,insert,1000000,83.07
+std::map,sequential,hit,1000000,169.27
+std::map,sequential,miss,1000000,22.77
+std::map,sequential,lbound,1000000,20.56
+std::map,sequential,scan,5000000,3.89
+std::map,sequential,erase,500000,396.10

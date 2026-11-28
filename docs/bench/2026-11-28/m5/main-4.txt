@@ -1,0 +1,149 @@
+dict: 235976 words
+clustered: 884615 keys
+uniform: 1000000 keys
+sequential: 1000000 keys
+
+contestant             workload       op                 n      ns/op
+artpp::map             dict           insert        235976       94.7
+artpp::map             dict           hit           235976      103.3
+artpp::map             dict           miss          235976       39.1
+artpp::map             dict           lbound        235976       82.7
+artpp::map             dict           scan         1179880        8.0
+artpp::map             dict           erase         117988      188.1
+artpp::map<buckets>    dict           insert        235976       95.3
+artpp::map<buckets>    dict           hit           235976       95.3
+artpp::map<buckets>    dict           miss          235976       37.5
+artpp::map<buckets>    dict           lbound        235976       71.5
+artpp::map<buckets>    dict           scan         1179880        2.7
+artpp::map<buckets>    dict           erase         117988      171.8
+artpp::map (std::allocator) dict           insert        235976      116.7
+artpp::map (std::allocator) dict           hit           235976      110.7
+artpp::map (std::allocator) dict           miss          235976       40.5
+artpp::map (std::allocator) dict           lbound        235976       86.6
+artpp::map (std::allocator) dict           scan         1179880        8.1
+artpp::map (std::allocator) dict           erase         117988      207.6
+libart                 dict           insert        235976       82.1
+libart                 dict           hit           235976      117.8
+libart                 dict           miss          235976       51.2
+libart                 dict           scan         1179880        6.3
+libart                 dict           erase         117988      184.2
+absl::btree_map        dict           insert        235976       74.4
+absl::btree_map        dict           hit           235976      185.9
+absl::btree_map        dict           miss          235976       82.5
+absl::btree_map        dict           lbound        235976       78.8
+absl::btree_map        dict           scan         1179880        1.1
+absl::btree_map        dict           erase         117988      270.5
+std::map               dict           insert        235976      125.4
+std::map               dict           hit           235976      252.1
+std::map               dict           miss          235976       81.4
+std::map               dict           lbound        235976       79.5
+std::map               dict           scan         1179880        4.9
+std::map               dict           erase         117988      269.1
+artpp::map             clustered      insert        884615      166.0
+artpp::map             clustered      hit           884615      126.3
+artpp::map             clustered      miss          884615       95.8
+artpp::map             clustered      lbound        884615      200.9
+artpp::map             clustered      scan         4423075       18.2
+artpp::map             clustered      erase         442308      287.3
+artpp::map<buckets>    clustered      insert        884615      200.5
+artpp::map<buckets>    clustered      hit           884615      162.9
+artpp::map<buckets>    clustered      miss          884615      132.7
+artpp::map<buckets>    clustered      lbound        884615      240.9
+artpp::map<buckets>    clustered      scan         4423075        8.6
+artpp::map<buckets>    clustered      erase         442308      285.1
+artpp::map (std::allocator) clustered      insert        884615      210.8
+artpp::map (std::allocator) clustered      hit           884615      126.8
+artpp::map (std::allocator) clustered      miss          884615       98.4
+artpp::map (std::allocator) clustered      lbound        884615      209.9
+artpp::map (std::allocator) clustered      scan         4423075       19.8
+artpp::map (std::allocator) clustered      erase         442308      284.9
+libart                 clustered      insert        884615      182.6
+libart                 clustered      hit           884615      175.1
+libart                 clustered      miss          884615      122.6
+libart                 clustered      scan         4423075       15.9
+libart                 clustered      erase         442308      287.2
+absl::btree_map        clustered      insert        884615      273.9
+absl::btree_map        clustered      hit           884615      317.2
+absl::btree_map        clustered      miss          884615      295.5
+absl::btree_map        clustered      lbound        884615      274.8
+absl::btree_map        clustered      scan         4423075       10.2
+absl::btree_map        clustered      erase         442308      337.2
+std::map               clustered      insert        884615      416.7
+std::map               clustered      hit           884615      486.4
+std::map               clustered      miss          884615      334.9
+std::map               clustered      lbound        884615      343.4
+std::map               clustered      scan         4423075       65.0
+std::map               clustered      erase         442308      697.2
+artpp::map             uniform        insert       1000000       48.1
+artpp::map             uniform        hit          1000000       42.7
+artpp::map             uniform        miss         1000000       16.8
+artpp::map             uniform        lbound       1000000      104.5
+artpp::map             uniform        scan         5000000       15.9
+artpp::map             uniform        erase         500000      115.7
+artpp::map<buckets>    uniform        insert       1000000       62.5
+artpp::map<buckets>    uniform        hit          1000000       44.2
+artpp::map<buckets>    uniform        miss         1000000       30.6
+artpp::map<buckets>    uniform        lbound       1000000      100.9
+artpp::map<buckets>    uniform        scan         5000000        3.8
+artpp::map<buckets>    uniform        erase         500000      313.6
+artpp::map (std::allocator) uniform        insert       1000000       97.7
+artpp::map (std::allocator) uniform        hit          1000000       43.6
+artpp::map (std::allocator) uniform        miss         1000000       18.3
+artpp::map (std::allocator) uniform        lbound       1000000      111.2
+artpp::map (std::allocator) uniform        scan         5000000       19.6
+artpp::map (std::allocator) uniform        erase         500000      144.1
+libart                 uniform        insert       1000000       56.3
+libart                 uniform        hit          1000000       53.5
+libart                 uniform        miss         1000000       19.8
+libart                 uniform        scan         5000000       13.7
+libart                 uniform        erase         500000      133.6
+absl::btree_map        uniform        insert       1000000       93.8
+absl::btree_map        uniform        hit          1000000       87.2
+absl::btree_map        uniform        miss         1000000       87.9
+absl::btree_map        uniform        lbound       1000000      104.7
+absl::btree_map        uniform        scan         5000000        2.7
+absl::btree_map        uniform        erase         500000      123.4
+std::map               uniform        insert       1000000      254.7
+std::map               uniform        hit          1000000      215.0
+std::map               uniform        miss         1000000      204.7
+std::map               uniform        lbound       1000000      195.7
+std::map               uniform        scan         5000000       62.0
+std::map               uniform        erase         500000      428.3
+artpp::map             sequential     insert       1000000       10.5
+artpp::map             sequential     hit          1000000       25.7
+artpp::map             sequential     miss         1000000        5.3
+artpp::map             sequential     lbound       1000000       16.1
+artpp::map             sequential     scan         5000000        1.6
+artpp::map             sequential     erase         500000       68.1
+artpp::map<buckets>    sequential     insert       1000000       36.7
+artpp::map<buckets>    sequential     hit          1000000       54.7
+artpp::map<buckets>    sequential     miss         1000000        6.0
+artpp::map<buckets>    sequential     lbound       1000000       27.8
+artpp::map<buckets>    sequential     scan         5000000        9.0
+artpp::map<buckets>    sequential     erase         500000      107.7
+artpp::map (std::allocator) sequential     insert       1000000       14.0
+artpp::map (std::allocator) sequential     hit          1000000       31.3
+artpp::map (std::allocator) sequential     miss         1000000        5.1
+artpp::map (std::allocator) sequential     lbound       1000000       17.0
+artpp::map (std::allocator) sequential     scan         5000000        2.0
+artpp::map (std::allocator) sequential     erase         500000       85.5
+libart                 sequential     insert       1000000       19.9
+libart                 sequential     hit          1000000       47.2
+libart                 sequential     miss         1000000        6.9
+libart                 sequential     scan         5000000        1.7
+libart                 sequential     erase         500000       91.0
+absl::btree_map        sequential     insert       1000000       28.9
+absl::btree_map        sequential     hit          1000000       75.3
+absl::btree_map        sequential     miss         1000000       26.4
+absl::btree_map        sequential     lbound       1000000       27.3
+absl::btree_map        sequential     scan         5000000        0.7
+absl::btree_map        sequential     erase         500000       99.2
+std::map               sequential     insert       1000000       80.4
+std::map               sequential     hit          1000000      170.2
+std::map               sequential     miss         1000000       22.6
+std::map               sequential     lbound       1000000       21.0
+std::map               sequential     scan         5000000        3.9
+std::map               sequential     erase         500000      374.1
+
+wrote runs/main-4.csv (140 rows)
+(sink 6844694879507777144)

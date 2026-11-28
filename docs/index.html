@@ -4,9 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>libart++ — the adaptive radix tree map for modern C++</title>
-<meta name="description" content="artpp::map — a header-only adaptive radix tree map for C++20. std::map's interface, O(key-length) operations, point lookups up to 4× faster than absl::btree_map and 7× faster than std::map.">
+<!-- generated:meta (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+<meta name="description" content="artpp::map — a header-only adaptive radix tree map for C++20 with std::map&#x27;s interface and O(key-length) operations. Measured 2026-11-28: point lookups 1.14–1.97× libart&#x27;s speed on an Apple M5 Max and 0.68–3.49× on an x86-64 server (below 1 is slower); 4.76–4.77× and 4.24–4.36× faster than unodb on 32-byte keys.">
+<meta property="og:description" content="Header-only C++20. O(key length), no comparisons, no rebalancing. Benchmarked against libart, unodb, absl::btree_map and std::map on two machines.">
+
+<!-- /generated:meta -->
 <meta property="og:title" content="libart++ — the adaptive radix tree map for modern C++">
-<meta property="og:description" content="Header-only C++20. O(key length), no comparisons, no rebalancing. Point lookups ~2× faster than absl::btree_map.">
 <link rel="icon" type="image/svg+xml" href="logo.svg">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -18,7 +22,8 @@
     <nav class="links">
       <a href="#why">Why</a>
       <a href="#benchmarks">Benchmarks</a>
-      <a href="#scaling">Scaling</a>
+      <a href="#keys32">32-byte&nbsp;keys</a>
+      <a href="#compared">Compared</a>
       <a href="#features">Features</a>
       <a href="#start">Get&nbsp;started</a>
       <a href="https://github.com/gofractally/libartpp">GitHub</a>
@@ -52,7 +57,7 @@
   <div class="hero-logo"><img src="logo.svg" alt="libart++ logo — a radix tree with its hot path lit"></div>
 </div>
 
-<pre><code><span class="c">// the interface you already know — at radix speed</span>
+<pre><code><span class="c">// the interface you already know</span>
 <span class="k">#include</span> <span class="s">&lt;artpp/map.hpp&gt;</span>
 
 <span class="t">artpp::map</span>&lt;<span class="t">std::string</span>, <span class="t">uint64_t</span>&gt; m;   <span class="c">// takes string_view args: no temp strings</span>
@@ -106,247 +111,307 @@ m.<span class="f">try_emplace</span>(<span class="s">"beta"</span>, 2);         
 
 <!-- ── benchmarks ───────────────────────────────────────────────────────── -->
 <section id="benchmarks">
-  <h2>Measured, not promised</h2>
+  <h2>Measured on two machines</h2>
   <p class="sub">One <b>templated benchmark engine</b> drives every contestant through
-  identical code — same keys, same op sequence, same checksums — so there are no
-  per-library benchmark deviations. Upstream
+  identical code — same keys, same op sequence, same checksums. Upstream
   <a href="https://github.com/armon/libart">libart</a> is vendored;
   <code>absl::btree_map</code> and <code>std::map</code> use heterogeneous lookup.
+  The numbers are for release 0.1.0, measured 2026-11-28 on an Apple M5 Max and on an
+  x86-64 Linux server (AMD EPYC-Turin). Where artpp is slower than a baseline, the
+  charts and tables show it and the text says so.
   Reproduce with <code>-DARTPP_BENCHMARKS=ON</code>.</p>
 
+  <!-- generated:stats (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
   <div class="stats">
-    <div class="stat"><div class="n">1.2–2.0×</div><div class="l">faster point lookups than the original libart on all four workloads with the default allocator: 1.98× sequential, 1.23× uniform, 1.22× clustered, 1.24× dictionary. With <code>line_pool</code>: 2.21×, 0.73× (slower), 1.33×, 1.29×</div></div>
-    <div class="stat"><div class="n">2.0–4.4×</div><div class="l">faster point lookups than absl::btree_map, across all four workloads (default allocator)</div></div>
-    <div class="stat"><div class="n">2.4–7.2×</div><div class="l">faster point lookups than std::map (default allocator)</div></div>
-    <div class="stat"><div class="n">1.2–1.6×</div><div class="l">faster <code>lower_bound</code> than absl::btree_map on clustered &amp; integer keys — an ordered query libart has no API for</div></div>
+    <div class="stat"><div class="n">1.14–1.97×</div><div class="l">point lookups against libart on the Apple M5 Max: faster on all four workloads with both allocators</div></div>
+    <div class="stat"><div class="n">0.68–3.49×</div><div class="l">point lookups against libart on the x86-64 server: 1.06–1.11× dictionary, 0.96–1.05× clustered, 1.44–3.49× sequential, and 0.68–0.78× on uniform random integers, which is slower</div></div>
+    <div class="stat"><div class="n">4.24–4.77×</div><div class="l">faster lookups than unodb on 32-byte keys, both machines; inserts 2.16–4.01×, <code>lower_bound</code> 1.94–4.90×</div></div>
+    <div class="stat"><div class="n">0.87–3.47×</div><div class="l">point lookups against <code>absl::btree_map</code> across both machines (M5 1.72–3.13×, x86 0.87–3.47×; below 1 is slower)</div></div>
   </div>
 
-  <h3 style="margin:38px 0 14px">Point lookups <span style="color:var(--muted);font-weight:400">(the operation maps exist for)</span></h3>
-  <div class="figs">
-    <div class="fig"><img src="charts/dict_hit.svg" alt="Point lookup latency, dictionary words: artpp 89ns, buckets 77ns, libart 106ns, absl::btree_map 172ns, std::map 271ns"></div>
-    <div class="fig"><img src="charts/clustered_hit.svg" alt="Point lookup latency, clustered strings: artpp 107ns, libart 142ns, btree 252ns, std::map 398ns"></div>
-    <div class="fig"><img src="charts/uniform_hit.svg" alt="Point lookup latency, uniform uint64: artpp 31ns, libart 43ns, btree 91ns, std::map 173ns"></div>
-    <div class="fig"><img src="charts/sequential_hit.svg" alt="Point lookup latency, sequential uint64: artpp 19ns, libart 39ns, btree 84ns, std::map 156ns"></div>
-  </div>
-  <p class="method">
-    Every lookup costs the cachelines its descent touches — and artpp is built so each
-    level of descent touches at most one cold line: the node kind is in the tagged
-    pointer (no header read to route), a compressed run lives in that line instead of a
-    separate node, and a small leaf can ride in the routing node's own line rather than
-    a line of its own. With the default allocator that is <b>1.98×</b> libart on sequential integers,
-    <b>1.23×</b> uniform, <b>1.22×</b> clustered, and <b>1.24×</b> on dictionary words;
-    against the comparison-based maps, 2.0–4.4× over <code>absl::btree_map</code> and
-    2.4–7.2× over <code>std::map</code>. The charts' <code>artpp::map</code> row is the
-    <code>line_pool</code> allocator: faster again on three workloads (2.21×, 1.33×,
-    1.29× libart) and <b>slower on uniform random integers</b> (52 ns against libart's
-    38 and the default allocator's 31) — its 4-byte index handles are not pointers,
-    which is the likely reason.
-  </p>
+<!-- /generated:stats -->
 
-  <h3 style="margin:38px 0 14px"><code>lower_bound</code> <span style="color:var(--muted);font-weight:400">(the ordered query a hash map can't answer — and libart has no API for)</span></h3>
-  <div class="figs">
-    <div class="fig"><img src="charts/clustered_lbound.svg" alt="lower_bound, clustered strings: artpp 155ns, btree 232ns, std::map 261ns, libart unsupported"></div>
-    <div class="fig"><img src="charts/uniform_lbound.svg" alt="lower_bound, uniform uint64: artpp 68ns, btree 85ns, std::map 142ns, libart unsupported"></div>
-  </div>
-  <p class="method">
-    Positioning to the next-greater key (predecessor/successor, range starts) is what
-    an <i>ordered</i> map is for — and it's the line where the field thins out: a hash
-    map can't do it at all, and <b>upstream libart exposes no <code>lower_bound</code>
-    either</b> (shown as unsupported above). Among the containers that can, artpp leads:
-    <b>1.5× faster than <code>absl::btree_map</code></b> on clustered strings, 1.24× on
-    uniform and 1.6× on sequential integers, and on par on dictionary words — versus
-    <code>std::map</code>, up to 2.1×. The descent is the same shape as a point lookup,
-    so the same one-line-per-level economics apply.
-  </p>
-
-  <h3 style="margin:38px 0 14px">Inserts <span style="color:var(--muted);font-weight:400">(build time is allocator-bound — so compare the allocator)</span></h3>
-  <div class="figs">
-    <div class="fig"><img src="charts/clustered_insert.svg" alt="Insert latency, clustered strings: artpp pool 144ns, std::allocator 168ns, libart 168ns, btree 241ns, std::map 345ns"></div>
-    <div class="fig"><img src="charts/uniform_insert.svg" alt="Insert latency, uniform uint64: artpp pool 44ns, std::allocator 61ns, libart 54ns, btree 97ns, std::map 207ns"></div>
-  </div>
-  <p class="method">
-    A bulk build is dominated by where the nodes come from, so the honest insert
-    comparison holds the tree fixed and swaps the allocator. The bundled
-    <code>line_pool</code> — a contiguous reservation handed out by a bump frontier with
-    exact-size free lists, no per-node <code>malloc</code> — builds the same tree
-    <b>1.0–1.3× faster than <code>std::allocator</code></b>, the allocator's
-    contribution cleanly isolated (both rows are on the insert charts).
-    Held to the <i>same</i> malloc class, artpp builds faster than libart on sequential
-    keys (1.32×) and slower elsewhere (0.71–0.91×); libart's flatter node
-    growth leads most on the deeply-shared dictionary, where a radix does the most splitting
-    — the up-front structuring that buys the lookup, scan, and ordered-iteration wins
-    above. Net with the pool: builds beat <code>absl::btree_map</code> (1.7–2.6×) and
-    <code>std::map</code> (2.4–7.1×) on the clustered and integer workloads; on dictionary
-    words <code>absl::btree_map</code> (1.6×) and libart (1.4×) build faster, and
-    <code>std::map</code> is 1.14× slower than artpp.
-  </p>
-
-  <h3 style="margin:38px 0 14px">Ordered scans <span style="color:var(--muted);font-weight:400">(bucket mode keeps pace with B-trees)</span></h3>
-  <div class="figs">
-    <div class="fig"><img src="charts/dict_scan.svg" alt="Ordered scan, dictionary words: bucket mode 2.6 ns/element, 2.4x faster than libart"></div>
-    <div class="fig"><img src="charts/clustered_scan.svg" alt="Ordered scan, clustered strings: bucket mode 6.5 ns/element, faster than both libart and absl::btree_map"></div>
-  </div>
-  <p class="method">
-    <b>Bucket mode</b> scans the packed (suffix, value) pages contiguously: <b>2.4×
-    faster than libart</b> on dictionary keys (2.6 vs 6.2 ns/element), and on clustered
-    strings it <b>edges absl::btree_map itself</b> (6.5 vs 6.8 ns/element). For the
-    absolute crown on dense integer keys, a B-tree's fully contiguous leaves lead — so
-    pick bucket mode when a workload both looks up <i>and</i> scans, and the default
-    radix when it's lookup-dominated.<br><br>
-    Methodology: one run in June 2026 on an Apple M5 Max, clang -O3, quiet machine, one process; nothing here has been measured on x86. The ratios were re-checked on the 0.1.0 code and agree to within about 10%. The
-    <code>artpp::map</code> rows run the library's bundled allocator —
-    <code>line_pool</code> over an <b>anonymous mapping</b> (4-byte u32-index branch
-    handles, bump placement laying children near parents); the
-    <code>std::allocator</code> row shows zero-setup behavior. Workloads: 236k
-    dictionary words, 885k clustered strings, 1M uniform &amp; sequential
-    <code>uint64</code> (typed APIs; libart receives the identical big-endian bytes).
-    Point-lookup latency is the fastest of five repetitions per contestant. Full data:
-    <a href="results.csv">results.csv</a> · engine:
-    <a href="https://github.com/gofractally/libartpp/blob/main/bench/engine.hpp">bench/engine.hpp</a>.
-    A <a href="https://github.com/gofractally/libartpp/blob/main/tools/perf_gate.py">regression gate</a>
-    compares the working tree with a baseline commit on this same benchmark (interleaved runs,
-    paired ratios); it is run by hand on a quiet machine, not in CI.
-  </p>
-</section>
-
-<!-- ── scaling: doubles at 100M ─────────────────────────────────────────── -->
-<section id="scaling">
-  <h2>Built for the keys real systems use</h2>
-  <p class="sub">Real keys are rarely a bare integer — they're strings, 32-byte hashes, UUIDs,
-  composite tuples: bytes that don't fit in a CPU register. A radix descent reads only the few
-  bytes that <i>distinguish</i> a key, touching a <b>bounded number of cache lines</b> however
-  large the map or the key. Here are random <b>32-byte</b> keys scaled from one million to
-  <b>one hundred million</b> — artpp, upstream libart, unodb (the canonical C++ ART), the
-  comparison trees, and a hash map.</p>
+  <h3 style="margin:38px 0 14px">Point lookups <span style="color:var(--muted);font-weight:400">(present keys, random order)</span></h3>
+  <!-- generated:hit (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
 
   <div class="figs">
-    <div class="fig"><img src="charts/buffer_scale_hit.svg" alt="32-byte-key point-lookup latency from 1M to 100M: artpp 52 to 90 ns, std::unordered_map 64 to 100, libart 66 to 118, unodb 210 to 352, absl::btree_map 505 to 1471, std::map 807 to 1966"></div>
+    <div class="fig"><img loading="lazy" src="charts/dict_hit.svg" alt="Point lookup latency, dictionary words, Apple M5 Max, median ns: artpp::map (line_pool) 110, artpp::map&lt;buckets&gt; 94.6, artpp::map (std::allocator) 111, libart 126, absl::btree_map 194, std::map 236"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/dict_hit.svg" alt="Point lookup latency, dictionary words, AMD EPYC-Turin, median ns: artpp::map (line_pool) 87.8, artpp::map&lt;buckets&gt; 82.0, artpp::map (std::allocator) 91.7, libart 97.5, absl::btree_map 213, std::map 242"></div>
+    <div class="fig"><img loading="lazy" src="charts/clustered_hit.svg" alt="Point lookup latency, clustered strings, Apple M5 Max, median ns: artpp::map (line_pool) 129, artpp::map&lt;buckets&gt; 169, artpp::map (std::allocator) 129, libart 173, absl::btree_map 311, std::map 486"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/clustered_hit.svg" alt="Point lookup latency, clustered strings, AMD EPYC-Turin, median ns: artpp::map (line_pool) 320, artpp::map&lt;buckets&gt; 376, artpp::map (std::allocator) 351, libart 338, absl::btree_map 980, std::map 1397"></div>
+    <div class="fig"><img loading="lazy" src="charts/uniform_hit.svg" alt="Point lookup latency, uniform u64, Apple M5 Max, median ns: artpp::map (line_pool) 41.5, artpp::map&lt;buckets&gt; 42.1, artpp::map (std::allocator) 43.2, libart 53.0, absl::btree_map 90.1, std::map 196"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/uniform_hit.svg" alt="Point lookup latency, uniform u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 107, artpp::map&lt;buckets&gt; 68.8, artpp::map (std::allocator) 127, libart 86.7, absl::btree_map 109, std::map 227"></div>
+    <div class="fig"><img loading="lazy" src="charts/sequential_hit.svg" alt="Point lookup latency, sequential u64, Apple M5 Max, median ns: artpp::map (line_pool) 24.4, artpp::map&lt;buckets&gt; 54.4, artpp::map (std::allocator) 33.1, libart 47.5, absl::btree_map 76.4, std::map 166"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/sequential_hit.svg" alt="Point lookup latency, sequential u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 28.3, artpp::map&lt;buckets&gt; 161, artpp::map (std::allocator) 69.1, libart 98.7, absl::btree_map 97.8, std::map 225"></div>
   </div>
   <p class="method">
-    Grow the map 100× and artpp's lookup barely moves — <b>~52 → 90 ns</b> on these
-    <code>std::string</code> keys — while <code>absl::btree_map</code> climbs 505 → 1,471 and
-    <code>std::map</code> 807 → 1,966: each level is a full-key compare over cold cache lines,
-    O(log n) of them. The radix reads only the bytes that distinguish a key, so it scales best of
-    the field (1.75× across the growth vs 2.4–2.9× for the trees) and at 100M is <b>16× over
-    <code>absl::btree_map</code></b> and <b>22× over <code>std::map</code></b>.
+    Left: Apple M5 Max. Right: the x86-64 server. The charts' <code>artpp::map</code> row is the bundled <code>line_pool</code> allocator, <code>artpp::map&lt;buckets&gt;</code> is <code>mode::buckets</code> on the same allocator, and the <code>std::allocator</code> row is the map with no setup. Bars are the median of 7 runs. Point lookups against libart: on the Apple M5 Max 1.14–1.97× faster on all four workloads with both allocators; on the x86-64 server 1.06–1.11× on dictionary words, 0.96–1.05× on clustered strings, 1.44–3.49× on sequential integers and <b>0.68–0.78× on uniform random integers, which is slower</b>. Against the comparison-based maps, point lookups are 1.72–3.13× <code>absl::btree_map</code> and 2.15–6.83× <code>std::map</code> on the M5, and 0.87–3.47× and 1.79–8.05× on the x86-64 server (below 1 is slower: uniform random integers with <code>std::allocator</code>). On uniform random integers <code>line_pool</code> lookups are 1.03× the <code>std::allocator</code> map's speed on the M5 and 1.18× on the x86-64 server: <code>line_pool</code> is not slower on uniform keys on either machine. The cause of the difference between the two machines is not yet known; huge pages were tried on the x86-64 server and did not help. The table gives every ratio; a range in parentheses is the spread over the runs where it exceeds 10 %.
   </p>
-
-  <h3 style="margin:38px 0 14px">Variable-length (string) keys — fastest, ordered or not</h3>
-  <div class="figs">
-    <div class="fig"><img src="charts/buffer_hit_100M.svg" alt="Point lookups at 100M 32-byte string keys: artpp 90 ns, std::unordered_map 100, libart 118, unodb 352, absl::btree_map 1471, std::map 1966; art_map does not compile"></div>
-    <div class="fig"><img src="charts/buffer_lbound_100M.svg" alt="lower_bound at 100M 32-byte string keys: artpp 159 ns, unodb 638, absl::btree_map 1489, std::map 2169; libart, unordered_map and art_map have no ordered query"></div>
-  </div>
-  <p class="method">
-    Variable-length keys (names, paths, the dictionary words <a href="#benchmarks">above</a>, or
-    the 32-byte strings here) are the radix's home turf: a hash must consume the <i>whole</i> key,
-    so at 100M artpp (<b>90 ns</b>) edges even <code>std::unordered_map</code> (100 ns) <b>while
-    staying fully ordered</b> — <code>lower_bound</code> in <b>159 ns</b> vs 1,489
-    (<code>btree</code>) and 2,169 (<code>std::map</code>), where the hash map and libart answer no
-    ordered query at all. unodb — the canonical C++ ART
-    (<a href="https://github.com/justinasvd/art_map">art_map</a> derives from it) — handles these
-    via <code>key_view</code> but trails ~4× (352 ns; its iterator reconstructs the key).
-  </p>
-
-  <h3 style="margin:38px 0 14px">Fixed-size inline keys — the fastest <i>ordered</i> map</h3>
-  <div class="figs">
-    <div class="fig"><img src="charts/array_hit_100M.svg" alt="Point lookups at 100M fixed std::array 32-byte keys: std::unordered_map 55 ns, artpp 67, libart 102, absl::btree_map 1057, std::map 1422; art_map does not compile"></div>
-    <div class="fig"><img src="charts/array_lbound_100M.svg" alt="lower_bound at 100M fixed std::array 32-byte keys: artpp 165 ns, absl::btree_map 947, std::map 1078; unordered_map, libart, art_map have no ordered query"></div>
-  </div>
-  <p class="method">
-    Store the same 32 bytes as a fixed <code>std::array</code> (a hash, UUID, or POD id — inline,
-    no per-key allocation) and it's honest in the other direction: hashing a cheap inline key is
-    hard to beat, so <code>std::unordered_map</code> wins <i>pure point lookups</i> (<b>55 ns</b> vs
-    artpp 67) — but it answers nothing else. artpp is the <b>fastest ordered map</b> by a wide
-    margin: hit 67 ns vs <code>btree</code> 1,057 and <code>std::map</code> 1,422 (<b>16–21×</b>),
-    <code>lower_bound</code> 165 ns vs 947 / 1,078, and at 100M it even passes the B-tree on ordered
-    scan. art_map would be faster still on a key this size — but its key must be ≤ 16 bytes, so a
-    32-byte key <b>doesn't compile</b>.
-  </p>
-
-  <h3 style="margin:38px 0 14px">The C++ ART field, by capability</h3>
   <table>
-    <tr><th>C++ ART</th><th>keys it handles</th><th><code>lower_bound</code></th><th>build</th><th>32-byte string hit @ 100M</th></tr>
-    <tr><td><b>artpp::map</b></td><td><b>any</b> — strings, hashes, doubles, composites (via codec)</td><td>✓</td><td>header-only, no deps, ARM&nbsp;+&nbsp;x86</td><td><b>90 ns</b></td></tr>
-    <tr><td>unodb</td><td>fixed-width or <code>key_view</code></td><td>✓ (scan / seek)</td><td>needs Boost; ARM&nbsp;+&nbsp;x86</td><td>352 ns</td></tr>
-    <tr><td>art_map</td><td>≤ 16-byte fixed-width only</td><td>✓</td><td>needs Boost; x86-only (<a href="https://github.com/justinasvd/art_map/pull/5">our PR</a> adds ARM)</td><td>— won't compile</td></tr>
-    <tr><td>libart (C)</td><td>byte strings</td><td>✗ (scan only)</td><td>C, no deps, portable</td><td>118 ns</td></tr>
+    <tr><th>workload</th><th>allocator</th><th>M5 ns</th><th>M5 vs libart</th><th>M5 vs <code>absl::btree_map</code></th><th>M5 vs <code>std::map</code></th><th>x86 ns</th><th>x86 vs libart</th><th>x86 vs <code>absl::btree_map</code></th><th>x86 vs <code>std::map</code></th></tr>
+    <tr><td>dictionary words</td><td><code>line_pool</code></td><td>110 (103–119)</td><td>1.14× (1.04–1.18)</td><td>1.80×</td><td>2.19× (1.88–2.44)</td><td>87.8</td><td>1.11×</td><td>2.42×</td><td>2.73×</td></tr>
+    <tr><td></td><td><code>std::allocator</code></td><td>111</td><td>1.14×</td><td>1.72× (1.66–2.00)</td><td>2.15× (2.07–2.32)</td><td>91.7</td><td>1.06×</td><td>2.33×</td><td>2.63×</td></tr>
+    <tr><td>clustered strings</td><td><code>line_pool</code></td><td>129</td><td>1.35×</td><td>2.42×</td><td>3.85× (3.61–4.14)</td><td>320 (320–356)</td><td>1.05× (0.95–1.06)</td><td>3.02× (2.77–3.08)</td><td>4.33× (3.92–4.39)</td></tr>
+    <tr><td></td><td><code>std::allocator</code></td><td>129 (126–141)</td><td>1.34×</td><td>2.37×</td><td>3.83× (3.65–4.04)</td><td>351</td><td>0.96×</td><td>2.80×</td><td>3.96×</td></tr>
+    <tr><td>uniform <code>u64</code></td><td><code>line_pool</code></td><td>41.5</td><td>1.27×</td><td>2.20× (2.04–2.64)</td><td>4.68×</td><td>107 (106–143)</td><td>0.78× (0.61–0.82)</td><td>1.02× (0.76–1.05)</td><td>2.09× (1.59–3.24)</td></tr>
+    <tr><td></td><td><code>std::allocator</code></td><td>43.2</td><td>1.24×</td><td>2.13× (2.00–2.64)</td><td>4.54× (4.46–4.93)</td><td>127 (123–137)</td><td>0.68× (0.61–0.70)</td><td>0.87× (0.80–0.89)</td><td>1.79× (1.71–2.54)</td></tr>
+    <tr><td>sequential <code>u64</code></td><td><code>line_pool</code></td><td>24.4 (23.7–26.9)</td><td>1.97×</td><td>3.13× (2.92–3.45)</td><td>6.83× (6.28–7.03)</td><td>28.3 (27.4–42.7)</td><td>3.49× (2.44–3.83)</td><td>3.47× (2.31–3.64)</td><td>8.05× (5.28–9.17)</td></tr>
+    <tr><td></td><td><code>std::allocator</code></td><td>33.1 (31.3–36.8)</td><td>1.44× (1.34–1.55)</td><td>2.40× (2.21–2.53)</td><td>5.03× (4.60–5.43)</td><td>69.1</td><td>1.44×</td><td>1.43×</td><td>3.29× (3.26–3.64)</td></tr>
   </table>
+  <p class="method">
+    Where artpp is slower on lookups (every cell below 1):
+  </p>
+  <ul class="method">
+    <li>Lookups (hit) against libart: Apple M5 Max: none; AMD EPYC-Turin: clustered strings (0.96× <code>std::allocator</code>); uniform <code>u64</code> (0.78× <code>line_pool</code>, 0.68× <code>std::allocator</code>).</li>
+    <li>Lookups (hit) against <code>absl::btree_map</code>: Apple M5 Max: none; AMD EPYC-Turin: uniform <code>u64</code> (0.87× <code>std::allocator</code>).</li>
+    <li>Lookups (hit) against <code>std::map</code>: Apple M5 Max: none; AMD EPYC-Turin: none.</li>
+  </ul>
+
+<!-- /generated:hit -->
+
+  <h3 style="margin:38px 0 14px"><code>lower_bound</code> <span style="color:var(--muted);font-weight:400">(position at the next-greater key)</span></h3>
+  <!-- generated:lbound (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+  <div class="figs">
+    <div class="fig"><img loading="lazy" src="charts/dict_lbound.svg" alt="lower_bound latency, dictionary words, Apple M5 Max, median ns: artpp::map (line_pool) 82.5, artpp::map&lt;buckets&gt; 72.0, artpp::map (std::allocator) 86.6, libart unsupported, absl::btree_map 78.8, std::map 79.5"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/dict_lbound.svg" alt="lower_bound latency, dictionary words, AMD EPYC-Turin, median ns: artpp::map (line_pool) 83.8, artpp::map&lt;buckets&gt; 72.4, artpp::map (std::allocator) 85.0, libart unsupported, absl::btree_map 101, std::map 123"></div>
+    <div class="fig"><img loading="lazy" src="charts/clustered_lbound.svg" alt="lower_bound latency, clustered strings, Apple M5 Max, median ns: artpp::map (line_pool) 203, artpp::map&lt;buckets&gt; 229, artpp::map (std::allocator) 203, libart unsupported, absl::btree_map 273, std::map 330"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/clustered_lbound.svg" alt="lower_bound latency, clustered strings, AMD EPYC-Turin, median ns: artpp::map (line_pool) 363, artpp::map&lt;buckets&gt; 388, artpp::map (std::allocator) 553, libart unsupported, absl::btree_map 913, std::map 1145"></div>
+    <div class="fig"><img loading="lazy" src="charts/uniform_lbound.svg" alt="lower_bound latency, uniform u64, Apple M5 Max, median ns: artpp::map (line_pool) 102, artpp::map&lt;buckets&gt; 96.9, artpp::map (std::allocator) 108, libart unsupported, absl::btree_map 93.8, std::map 196"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/uniform_lbound.svg" alt="lower_bound latency, uniform u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 181, artpp::map&lt;buckets&gt; 126, artpp::map (std::allocator) 226, libart unsupported, absl::btree_map 111, std::map 209"></div>
+    <div class="fig"><img loading="lazy" src="charts/sequential_lbound.svg" alt="lower_bound latency, sequential u64, Apple M5 Max, median ns: artpp::map (line_pool) 16.5, artpp::map&lt;buckets&gt; 26.9, artpp::map (std::allocator) 17.0, libart unsupported, absl::btree_map 27.6, std::map 21.3"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/sequential_lbound.svg" alt="lower_bound latency, sequential u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 21.5, artpp::map&lt;buckets&gt; 34.4, artpp::map (std::allocator) 25.1, libart unsupported, absl::btree_map 28.2, std::map 22.9"></div>
+  </div>
+  <p class="method">
+    Positioning at the next-greater key is the query an ordered map adds over a hash map. libart has no such call (shown as unsupported). Against <code>absl::btree_map</code>, artpp's <code>lower_bound</code> is 0.87–1.67× its speed on the M5 and 0.49–2.52× on the x86-64 server, depending on the workload: faster on clustered strings and sequential integers on both machines, slower on uniform random integers on both. Where artpp is slower (ratios are artpp's speed relative to the baseline; the README has the full table):
+  </p>
+  <ul class="method">
+    <li><code>lower_bound</code> against <code>absl::btree_map</code>: Apple M5 Max: dictionary words (0.96× <code>line_pool</code>, 0.91× <code>std::allocator</code>); uniform <code>u64</code> (0.89× <code>line_pool</code>, 0.87× <code>std::allocator</code>); AMD EPYC-Turin: uniform <code>u64</code> (0.62× <code>line_pool</code>, 0.49× <code>std::allocator</code>).</li>
+  </ul>
+
+<!-- /generated:lbound -->
+
+  <h3 style="margin:38px 0 14px">Inserts <span style="color:var(--muted);font-weight:400">(bulk build)</span></h3>
+  <!-- generated:insert (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+  <div class="figs">
+    <div class="fig"><img loading="lazy" src="charts/dict_insert.svg" alt="Insert latency, dictionary words, Apple M5 Max, median ns: artpp::map (line_pool) 94.9, artpp::map&lt;buckets&gt; 95.3, artpp::map (std::allocator) 118, libart 82.2, absl::btree_map 74.4, std::map 126"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/dict_insert.svg" alt="Insert latency, dictionary words, AMD EPYC-Turin, median ns: artpp::map (line_pool) 97.9, artpp::map&lt;buckets&gt; 102, artpp::map (std::allocator) 142, libart 72.5, absl::btree_map 117, std::map 255"></div>
+    <div class="fig"><img loading="lazy" src="charts/clustered_insert.svg" alt="Insert latency, clustered strings, Apple M5 Max, median ns: artpp::map (line_pool) 170, artpp::map&lt;buckets&gt; 201, artpp::map (std::allocator) 198, libart 188, absl::btree_map 268, std::map 406"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/clustered_insert.svg" alt="Insert latency, clustered strings, AMD EPYC-Turin, median ns: artpp::map (line_pool) 382, artpp::map&lt;buckets&gt; 417, artpp::map (std::allocator) 501, libart 349, absl::btree_map 1103, std::map 1216"></div>
+    <div class="fig"><img loading="lazy" src="charts/uniform_insert.svg" alt="Insert latency, uniform u64, Apple M5 Max, median ns: artpp::map (line_pool) 48.1, artpp::map&lt;buckets&gt; 62.5, artpp::map (std::allocator) 58.9, libart 54.2, absl::btree_map 94.7, std::map 225"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/uniform_insert.svg" alt="Insert latency, uniform u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 70.6, artpp::map&lt;buckets&gt; 90.4, artpp::map (std::allocator) 83.1, libart 102, absl::btree_map 123, std::map 322"></div>
+    <div class="fig"><img loading="lazy" src="charts/sequential_insert.svg" alt="Insert latency, sequential u64, Apple M5 Max, median ns: artpp::map (line_pool) 10.4, artpp::map&lt;buckets&gt; 36.9, artpp::map (std::allocator) 14.2, libart 19.8, absl::btree_map 29.1, std::map 81.2"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/sequential_insert.svg" alt="Insert latency, sequential u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 18.1, artpp::map&lt;buckets&gt; 135, artpp::map (std::allocator) 21.1, libart 32.6, absl::btree_map 42.2, std::map 93.2"></div>
+  </div>
+  <p class="method">
+    Both allocators are on the charts. The same tree on <code>line_pool</code> builds 1.14–1.37× as fast as on <code>std::allocator</code> on the M5 and 1.17–1.45× on the x86-64 server. Against libart the result depends on the keys: dictionary words build more slowly on both machines, sequential integers faster on both. Where artpp is slower (ratios are artpp's speed relative to the baseline; the README has the full table):
+  </p>
+  <ul class="method">
+    <li>Inserts against libart: Apple M5 Max: dictionary words (0.87× <code>line_pool</code>, 0.70× <code>std::allocator</code>); clustered strings (0.99× <code>std::allocator</code>); uniform <code>u64</code> (0.91× <code>std::allocator</code>); AMD EPYC-Turin: dictionary words (0.74× <code>line_pool</code>, 0.51× <code>std::allocator</code>); clustered strings (0.92× <code>line_pool</code>, 0.72× <code>std::allocator</code>).</li>
+    <li>Inserts against <code>absl::btree_map</code>: Apple M5 Max: dictionary words (0.78× <code>line_pool</code>, 0.63× <code>std::allocator</code>); AMD EPYC-Turin: dictionary words (0.82× <code>std::allocator</code>).</li>
+  </ul>
+
+<!-- /generated:insert -->
+
+  <h3 style="margin:38px 0 14px">Ordered scans <span style="color:var(--muted);font-weight:400">(full in-order traversal)</span></h3>
+  <!-- generated:scan (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+  <div class="figs">
+    <div class="fig"><img loading="lazy" src="charts/dict_scan.svg" alt="Ordered scan, ns per element, dictionary words, Apple M5 Max, median ns: artpp::map (line_pool) 8.4, artpp::map&lt;buckets&gt; 2.7, artpp::map (std::allocator) 8.1, libart 6.3, absl::btree_map 1.0, std::map 4.8"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/dict_scan.svg" alt="Ordered scan, ns per element, dictionary words, AMD EPYC-Turin, median ns: artpp::map (line_pool) 8.5, artpp::map&lt;buckets&gt; 3.2, artpp::map (std::allocator) 9.0, libart 8.4, absl::btree_map 2.0, std::map 5.3"></div>
+    <div class="fig"><img loading="lazy" src="charts/clustered_scan.svg" alt="Ordered scan, ns per element, clustered strings, Apple M5 Max, median ns: artpp::map (line_pool) 18.4, artpp::map&lt;buckets&gt; 8.6, artpp::map (std::allocator) 19.1, libart 16.0, absl::btree_map 9.3, std::map 64.5"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/clustered_scan.svg" alt="Ordered scan, ns per element, clustered strings, AMD EPYC-Turin, median ns: artpp::map (line_pool) 38.5, artpp::map&lt;buckets&gt; 15.7, artpp::map (std::allocator) 48.6, libart 39.1, absl::btree_map 25.1, std::map 164"></div>
+    <div class="fig"><img loading="lazy" src="charts/uniform_scan.svg" alt="Ordered scan, ns per element, uniform u64, Apple M5 Max, median ns: artpp::map (line_pool) 15.8, artpp::map&lt;buckets&gt; 3.8, artpp::map (std::allocator) 19.4, libart 13.7, absl::btree_map 2.5, std::map 61.4"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/uniform_scan.svg" alt="Ordered scan, ns per element, uniform u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 51.4, artpp::map&lt;buckets&gt; 6.0, artpp::map (std::allocator) 61.2, libart 43.8, absl::btree_map 3.3, std::map 157"></div>
+    <div class="fig"><img loading="lazy" src="charts/sequential_scan.svg" alt="Ordered scan, ns per element, sequential u64, Apple M5 Max, median ns: artpp::map (line_pool) 1.6, artpp::map&lt;buckets&gt; 9.1, artpp::map (std::allocator) 2.0, libart 1.7, absl::btree_map 0.7, std::map 3.9"></div>
+    <div class="fig"><img loading="lazy" src="charts/x86/sequential_scan.svg" alt="Ordered scan, ns per element, sequential u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 2.5, artpp::map&lt;buckets&gt; 20.1, artpp::map (std::allocator) 6.8, libart 6.2, absl::btree_map 1.7, std::map 4.0"></div>
+  </div>
+  <p class="method">
+    Full in-order traversals through the iterator. In the default mode artpp scans more slowly than <code>absl::btree_map</code> in 16 of 16 cells. <code>mode::buckets</code> stores key tails in packed pages: on dictionary words it scans 2.62–3.10× as fast as the default mode, and on clustered strings 1.10–1.57× as fast as <code>absl::btree_map</code>; on sequential integers it is slower than the default mode. Where artpp is slower (ratios are artpp's speed relative to the baseline; the README has the full table):
+  </p>
+  <ul class="method">
+    <li>Ordered scans against libart: Apple M5 Max: dictionary words (0.75× <code>line_pool</code>, 0.77× <code>std::allocator</code>); clustered strings (0.88× <code>line_pool</code>, 0.84× <code>std::allocator</code>); uniform <code>u64</code> (0.86× <code>line_pool</code>, 0.71× <code>std::allocator</code>); sequential <code>u64</code> (0.86× <code>std::allocator</code>); AMD EPYC-Turin: dictionary words (0.98× <code>line_pool</code>, 0.93× <code>std::allocator</code>); clustered strings (0.80× <code>std::allocator</code>); uniform <code>u64</code> (0.85× <code>line_pool</code>, 0.72× <code>std::allocator</code>); sequential <code>u64</code> (0.91× <code>std::allocator</code>).</li>
+    <li>Ordered scans against <code>absl::btree_map</code>: Apple M5 Max: dictionary words (0.12× <code>line_pool</code>, 0.13× <code>std::allocator</code>); clustered strings (0.50× <code>line_pool</code>, 0.49× <code>std::allocator</code>); uniform <code>u64</code> (0.15× <code>line_pool</code>, 0.13× <code>std::allocator</code>); sequential <code>u64</code> (0.41× <code>line_pool</code>, 0.35× <code>std::allocator</code>); AMD EPYC-Turin: dictionary words (0.24× <code>line_pool</code>, 0.22× <code>std::allocator</code>); clustered strings (0.64× <code>line_pool</code>, 0.51× <code>std::allocator</code>); uniform <code>u64</code> (0.06× <code>line_pool</code>, 0.05× <code>std::allocator</code>); sequential <code>u64</code> (0.69× <code>line_pool</code>, 0.26× <code>std::allocator</code>).</li>
+  </ul>
+
+<!-- /generated:scan -->
+
+  <!-- generated:method (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
 
   <p class="method">
-    Bottom line, stated straight: a hash map is faster for <i>pure point lookups on fixed-size
-    keys</i>, and a register-specialized ART (art_map) faster still on ≤16-byte integers — but the
-    moment keys are variable-length, or you need <code>lower_bound</code> / ordered scans / ranges,
-    artpp is the fastest option, and the only one that's header-only, dependency-free, portable, and
-    keys anything.
-    <br><br>
-    Methodology: Apple M5 (128 GB), clang -O3, idle machine, one process; each container built and
-    measured in isolation. Random insertion; point ops are the fastest of repeated passes. The two
-    regimes differ only in key storage — <code>std::map</code>/<code>btree</code>/<code>unordered_map</code>
-    hold <code>std::string</code> (heap) vs <code>std::array&lt;unsigned char,32&gt;</code> (inline,
-    unsigned ⇒ same byte order); artpp/libart/unodb key on the identical bytes either way.
-    <code>artpp</code> uses <code>line_pool</code> to ~50M 32-byte keys then <code>std::allocator</code>
-    (no 4 GB terminal cap) to 100M — lookups within noise between them. unodb's <code>scan</code>
-    reconstructs the key (not compared on scan). Source:
-    <a href="https://github.com/gofractally/libartpp/blob/main/bench/bench_buffer.cpp">bench_buffer.cpp</a>
-    + <code>bench_buffer_array.cpp</code> / <code>bench_buffer_unodb.cpp</code>.
+    Methodology: measured 2026-11-28 on the release code (390e25c). M5: Apple M5 Max, macOS 26.3, Apple clang 17, <code>-O3</code>; the machine was in use (load averages 2.4–4.8 during the main suite; the three 32-byte-key runs started at 2.9, 44.2, 2.9). x86: AMD EPYC-Turin virtual machine (16 vCPUs), x86-64 Linux, clang++ 20, libstdc++ 15, <code>-O3</code>, pinned to one core; load average under 2.5. The main suite ran 7 times per machine: times are medians, ratios are medians of the per-run ratios. The 32-byte-key numbers are the minimum over the runs. Workloads: 236k dictionary words, 885k clustered strings, 1M uniform and 1M sequential <code>uint64</code> (typed APIs; libart receives the identical big-endian bytes). Data: <a href="results-m5.csv">results-m5.csv</a>, <a href="results-x86.csv">results-x86.csv</a>, <a href="https://github.com/gofractally/libartpp/tree/main/docs/bench/2026-11-28">raw runs and the script that produced every number on this page</a> · engine: <a href="https://github.com/gofractally/libartpp/blob/main/bench/engine.hpp">bench/engine.hpp</a>. A <a href="https://github.com/gofractally/libartpp/blob/main/tools/perf_gate.py">regression gate</a> compares the working tree with a baseline commit on this same benchmark (interleaved runs, paired ratios); it is run by hand on a quiet machine, not in CI.
+  </p>
+
+<!-- /generated:method -->
+</section>
+
+<!-- ── 32-byte keys ─────────────────────────────────────────────────────── -->
+<section id="keys32">
+  <h2>32-byte keys, and unodb</h2>
+  <p class="sub">Many real keys do not fit in a CPU register: hashes, UUIDs, composite
+  tuples. This benchmark stores random <b>32-byte</b> keys and adds two contestants to
+  the field: <a href="https://github.com/laurynas-biveinis/unodb">unodb</a>, the other
+  general-purpose C++ ART, and <code>std::unordered_map</code>.</p>
+
+  <!-- generated:buffer (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+  <p class="method">
+    Random 32-byte keys, 10M of them, each container built and measured on its own; nanoseconds per operation (per element for scans), minimum over the runs (3 on the M5, 2 on the x86 server). unodb ran on the identical keys as <code>unodb::db&lt;unodb::key_view, std::uint64_t&gt;</code>. art_map is absent: the benchmark source records that it does not compile for a key longer than 16 bytes.
+  </p>
+  <table>
+    <tr><th>ns per op</th><th>M5 insert</th><th>M5 hit</th><th>M5 scan</th><th>M5 <code>lower_bound</code></th><th>x86 insert</th><th>x86 hit</th><th>x86 scan</th><th>x86 <code>lower_bound</code></th></tr>
+    <tr><td><code>artpp::map (line_pool)</code></td><td>111.6</td><td>68.2</td><td>17.15</td><td>119.6</td><td>235.9</td><td>211.4</td><td>59.72</td><td>361.2</td></tr>
+    <tr><td><code>artpp::map (std::allocator)</code></td><td>152.0</td><td>68.3</td><td>18.13</td><td>127.8</td><td>381.3</td><td>216.9</td><td>55.04</td><td>380.5</td></tr>
+    <tr><td>libart</td><td>140.4</td><td>92.8</td><td>13.03</td><td>n/a</td><td>665.3</td><td>163.4</td><td>41.99</td><td>n/a</td></tr>
+    <tr><td>unodb</td><td>447.2</td><td>325.0</td><td>212.26</td><td>585.9</td><td>823.6</td><td>920.7</td><td>309.24</td><td>738.6</td></tr>
+    <tr><td><code>absl::btree_map</code></td><td>1040.8</td><td>1071.3</td><td>10.49</td><td>1034.1</td><td>1914.0</td><td>1888.0</td><td>43.33</td><td>2049.6</td></tr>
+    <tr><td><code>std::map</code></td><td>1378.8</td><td>1387.8</td><td>72.93</td><td>1393.6</td><td>2123.7</td><td>3274.5</td><td>210.11</td><td>3377.4</td></tr>
+    <tr><td><code>std::unordered_map</code></td><td>202.2</td><td>91.7</td><td>n/a</td><td>n/a</td><td>1092.9</td><td>280.6</td><td>n/a</td><td>n/a</td></tr>
+  </table>
+  <p class="method">
+    How many times faster artpp is (below 1 is slower):
+  </p>
+  <table>
+    <tr><th>artpp allocator</th><th>times faster than</th><th>M5 insert</th><th>M5 hit</th><th>M5 scan</th><th>M5 <code>lower_bound</code></th><th>x86 insert</th><th>x86 hit</th><th>x86 scan</th><th>x86 <code>lower_bound</code></th></tr>
+    <tr><td><code>line_pool</code></td><td>unodb</td><td>4.01×</td><td>4.77×</td><td>12.38×</td><td>4.90×</td><td>3.49×</td><td>4.36×</td><td>5.18×</td><td>2.04×</td></tr>
+    <tr><td></td><td>libart</td><td>1.26×</td><td>1.36×</td><td>0.76×</td><td>n/a</td><td>2.82×</td><td>0.77×</td><td>0.70×</td><td>n/a</td></tr>
+    <tr><td></td><td><code>absl::btree_map</code></td><td>9.33×</td><td>15.71×</td><td>0.61×</td><td>8.65×</td><td>8.11×</td><td>8.93×</td><td>0.73×</td><td>5.67×</td></tr>
+    <tr><td></td><td><code>std::map</code></td><td>12.35×</td><td>20.35×</td><td>4.25×</td><td>11.65×</td><td>9.00×</td><td>15.49×</td><td>3.52×</td><td>9.35×</td></tr>
+    <tr><td></td><td><code>std::unordered_map</code></td><td>1.81×</td><td>1.34×</td><td>n/a</td><td>n/a</td><td>4.63×</td><td>1.33×</td><td>n/a</td><td>n/a</td></tr>
+    <tr><td><code>std::allocator</code></td><td>unodb</td><td>2.94×</td><td>4.76×</td><td>11.71×</td><td>4.58×</td><td>2.16×</td><td>4.24×</td><td>5.62×</td><td>1.94×</td></tr>
+    <tr><td></td><td>libart</td><td>0.92×</td><td>1.36×</td><td>0.72×</td><td>n/a</td><td>1.74×</td><td>0.75×</td><td>0.76×</td><td>n/a</td></tr>
+    <tr><td></td><td><code>absl::btree_map</code></td><td>6.85×</td><td>15.69×</td><td>0.58×</td><td>8.09×</td><td>5.02×</td><td>8.70×</td><td>0.79×</td><td>5.39×</td></tr>
+    <tr><td></td><td><code>std::map</code></td><td>9.07×</td><td>20.32×</td><td>4.02×</td><td>10.90×</td><td>5.57×</td><td>15.10×</td><td>3.82×</td><td>8.88×</td></tr>
+    <tr><td></td><td><code>std::unordered_map</code></td><td>1.33×</td><td>1.34×</td><td>n/a</td><td>n/a</td><td>2.87×</td><td>1.29×</td><td>n/a</td><td>n/a</td></tr>
+  </table>
+  <p class="method">
+    Against unodb, on random 32-byte keys, 10M of them, lookups are 4.76–4.77× (M5) and 4.24–4.36× (x86) faster, inserts 2.94–4.01× (M5) and 2.16–3.49× (x86), ordered scans 11.71–12.38× (M5) and 5.18–5.62× (x86) and <code>lower_bound</code> 4.58–4.90× (M5) and 1.94–2.04× (x86); the ranges cover both allocators. Against libart, lookups are 1.36× its speed on the M5 and 0.75–0.77× on the x86-64 server, where artpp is slower. Ordered scans are slower than libart's and <code>absl::btree_map</code>'s on both machines.
+  </p>
+
+<!-- /generated:buffer -->
+
+  <p class="method">
+    <b>Earlier measurements, not repeated for this release.</b> Until 0.1.0 this page
+    showed runs from June 2026 on an Apple M5 Max, made with earlier code: the same
+    32-byte keys scaled from 1M to 100M keys, and a variant with fixed
+    <code>std::array</code> keys. They were not measured again for 0.1.0, so their charts
+    and numbers have been taken off the page. They remain in the repository history
+    (<code>docs/charts/buffer_*.svg</code>, <code>docs/charts/array_*.svg</code> and
+    <code>docs/gen_buffer_charts.py</code> before the 0.1.0 release commit).
   </p>
 </section>
 
-<!-- ── vs libart ────────────────────────────────────────────────────────── -->
-<section id="vs-libart">
-  <h2>The "++" is earned: vs the original libart</h2>
-  <p class="sub">libart++ is measured head-to-head against
-  <a href="https://github.com/armon/libart">armon/libart</a> — the canonical C ART —
-  in <b>every chart on this page</b>; libart is also the control of the
-  <a href="https://github.com/gofractally/libartpp/blob/main/tools/perf_gate.py">regression gate</a>
-  (the working tree against a baseline commit, interleaved runs). The structural edge:
-  libart loads each node's header before it can route; artpp routes from the tagged
-  pointer itself.</p>
+<!-- ── compared ─────────────────────────────────────────────────────────── -->
+<section id="compared">
+  <h2>Compared with other radix trees</h2>
+  <p class="sub">Three other adaptive radix trees are the reference points:
+  <a href="https://github.com/armon/libart">libart</a> (C),
+  <a href="https://github.com/laurynas-biveinis/unodb">unodb</a> (C++20) and
+  <a href="https://github.com/justinasvd/art_map">art_map</a> (C++14). The measured
+  results first, then what each library can and cannot do. The
+  <a href="https://github.com/gofractally/libartpp#compared-with-other-radix-trees">README</a>
+  has the sources for every statement.</p>
+
+  <!-- generated:compare (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+  <p class="sub">
+    <b>libart.</b> Point lookups against libart: on the Apple M5 Max 1.14–1.97× faster on all four workloads with both allocators; on the x86-64 server 1.06–1.11× on dictionary words, 0.96–1.05× on clustered strings, 1.44–3.49× on sequential integers and <b>0.68–0.78× on uniform random integers, which is slower</b>.
+  </p>
+  <p class="sub">
+    <b>unodb.</b> Measured single-threaded, on random 32-byte keys, 10M of them, lookups are 4.76–4.77× (M5) and 4.24–4.36× (x86) faster, inserts 2.94–4.01× (M5) and 2.16–3.49× (x86), ordered scans 11.71–12.38× (M5) and 5.18–5.62× (x86) and <code>lower_bound</code> 4.58–4.90× (M5) and 1.94–2.04× (x86); the ranges cover both allocators.
+  </p>
+  <p class="sub">
+    <b>art_map.</b> Not measured: its keys are limited to 16 bytes, so it cannot run the string or 32-byte workloads. No speed claim is made against it.
+  </p>
+
+<!-- /generated:compare -->
+
+  <h3 style="margin:38px 0 14px">What the C++ API adds over libart</h3>
   <table>
     <tr><th></th><th>libart (C)</th><th>libart++ (<code>artpp::map</code>)</th></tr>
-    <tr><td>Point lookups</td><td>the bar to beat</td>
-        <td><b>faster on all four workloads</b> with the default allocator: <b>1.98×</b> sequential,
-        <b>1.23×</b> uniform, <b>1.22×</b> clustered, <b>1.24×</b> dictionary
-        (<code>line_pool</code>: faster on three, slower on uniform)</td></tr>
-    <tr><td>Small leaves</td><td>a malloc'd node per key</td>
-        <td>a leaf that fits goes <b>inside the routing node's cacheline</b> — the byte
-        that selects it and the value it yields are one line, so the lookup ends without
-        a second load (the 1-byte <code>inl</code> header flags which children are inline)</td></tr>
-    <tr><td>Leaf storage</td><td>one <code>malloc</code> per leaf</td>
-        <td>a dedicated <b>16-byte-granular terminal region</b> — the tag carries the
-        4 bits a terminal pointer needs, so a leaf is sized to its payload instead of
-        rounded up to a node-sized block</td></tr>
+    <tr><td>Language</td><td>C: two files, about 800 lines; callable from C and from any
+        language with a C foreign function interface</td>
+        <td>C++20, header-only, GCC or Clang</td></tr>
+    <tr><td>Interface</td><td><code>art_insert</code> / <code>art_search</code> /
+        <code>art_delete</code> on byte pointers and lengths</td>
+        <td>the <code>std::map</code> interface: <code>find</code>, <code>at</code>,
+        <code>operator[]</code>, <code>try_emplace</code>, <code>erase</code>,
+        <code>swap</code>, <code>==</code>; <code>artpp::set</code> for keys only</td></tr>
+    <tr><td>Keys</td><td>raw byte pointers + lengths; encoding is the caller's work</td>
+        <td><code>string</code>/<code>string_view</code>/integrals/byte vectors built in,
+        integers in numeric order; other types through <code>key_codec</code>, doubles
+        &amp; reflected structs via psio</td></tr>
+    <tr><td>Values</td><td><code>void*</code> — the caller owns the lifetime</td>
+        <td>typed <code>T</code>: constructed in place, destroyed on erase,
+        moved on restructure, non-trivial and move-only types included; small ones
+        live inline in the pointer</td></tr>
+    <tr><td>Iteration</td><td>forward callbacks: <code>art_iter</code>,
+        <code>art_iter_prefix</code></td>
+        <td>bidirectional iterators, reverse ranges, <code>erase(iterator)</code>,
+        range-<code>for</code></td></tr>
+    <tr><td>Ordered queries</td><td><code>art_minimum</code> / <code>art_maximum</code>;
+        no <code>lower_bound</code></td>
+        <td><code>lower_bound</code> / <code>upper_bound</code> /
+        <code>equal_range</code></td></tr>
+    <tr><td>Prefix iteration</td><td><code>art_iter_prefix</code>, one call</td>
+        <td>no dedicated call: <code>lower_bound(prefix)</code>, then iterate while the
+        key starts with the prefix</td></tr>
+    <tr><td>Memory</td><td><code>calloc</code>/<code>free</code>, fixed</td>
+        <td>any standard allocator (PMR included); 4-byte indexed handles; mmap
+        file-backed pools; cross-pool moves as one <code>memcpy</code></td></tr>
+    <tr><td>Small leaves</td><td>an allocated leaf per key</td>
+        <td>a leaf that fits goes <b>inside the routing node's cacheline</b> (the 1-byte
+        <code>inl</code> header flags which children are inline)</td></tr>
     <tr><td>Path compression</td><td>per-node prefix read with the header on
         <i>every</i> hop</td>
         <td>prefix fused into the header line, read <b>only when the pointer tag says
-        one exists</b>; prefix-free nodes route without touching CL0 at all</td></tr>
-    <tr><td>Values</td><td><code>void*</code> — you own the lifetime, casts everywhere</td>
-        <td>real typed <code>T</code>: constructed in place, destroyed on erase,
-        moved on restructure; small ones live inline in the pointer</td></tr>
-    <tr><td>Keys</td><td>raw byte pointers + lengths</td>
-        <td><code>string</code>/<code>string_view</code>/integrals/byte vectors built in;
-        doubles &amp; reflected structs via psio — numeric ordering for free</td></tr>
-    <tr><td>Memory</td><td><code>malloc</code>/<code>free</code>, fixed</td>
-        <td>any standard allocator (PMR included); 4-byte indexed handles; mmap
-        file-backed pools; cross-pool moves as one <code>memcpy</code></td></tr>
-    <tr><td>Iteration</td><td>forward callback (<code>art_iter</code>)</td>
-        <td>bidirectional iterators, <code>lower_bound</code>/<code>upper_bound</code>,
-        reverse ranges, <code>erase(iterator)</code>, range-<code>for</code></td></tr>
-    <tr><td>Safety</td><td>C: no exceptions, manual cleanup</td>
-        <td>basic/strong guarantees, fault-injection tested at every allocation
-        point — zero leaks, no double-destroys</td></tr>
+        one exists</b></td></tr>
+    <tr><td>Failure handling</td><td>C: no exceptions, manual cleanup</td>
+        <td>basic/strong guarantees stated per operation; fault injection at every
+        allocation point checks for leaks and double destruction</td></tr>
+    <tr><td>Deep trees</td><td>insert, delete, iteration and destroy recurse once per
+        level</td>
+        <td>no operation's stack use grows with the depth of the tree</td></tr>
     <tr><td>Structure</td><td>one fixed node ladder (4/16/48/256)</td>
-        <td>selectable modes per workload: <code>buckets</code> packs key tails into
-        cacheline pages (the fastest dictionary lookups here), <code>dense_tiers</code>
-        and <code>wide_stems</code> trade footprint vs hop depth — same semantics, same tests</td></tr>
+        <td>selectable modes: <code>buckets</code> packs key tails into pages,
+        <code>dense_tiers</code> and <code>wide_stems</code> trade footprint against hop
+        depth — same semantics, same tests</td></tr>
   </table>
+
+  <h3 style="margin:38px 0 14px">The C++ ARTs, by what they can hold</h3>
+  <table>
+    <tr><th>library</th><th>keys</th><th>values</th><th>ordered access</th><th>concurrency</th><th>needs</th></tr>
+    <tr><td><b>artpp::map</b></td><td>byte strings up to 65535 bytes (a key may be a
+        prefix of another), integers, any type with a <code>key_codec</code></td>
+        <td>any move-constructible type</td>
+        <td>iterators, <code>lower_bound</code> / <code>upper_bound</code></td>
+        <td>none (thread safety of a standard container)</td>
+        <td>C++20, GCC or Clang; no dependencies</td></tr>
+    <tr><td>unodb</td><td>integral keys (its README: only <code>uint64_t</code> tested)
+        or <code>key_view</code>; no key may be a prefix of another, so text goes
+        through an encoder that truncates and pads</td>
+        <td>byte spans, or a trivially copyable type</td>
+        <td><code>scan</code> callbacks: forward, reverse, from a key</td>
+        <td><code>olc_db</code> (concurrent), <code>mutex_db</code></td>
+        <td>C++20, Boost; SSE4.1 on Intel; GCC, Clang or MSVC</td></tr>
+    <tr><td>art_map</td><td>one integer of at most 16 bytes: no strings, no 32-byte
+        keys</td><td colspan="4">not examined for this release, and not measured</td></tr>
+  </table>
+  <p class="method">
+    artpp is more general than art_map in the keys it holds, and more general than unodb in
+    its keys and values; unodb has concurrent trees and MSVC support, which artpp does not.
+    Nothing on this page says artpp is faster than art_map on the keys art_map supports:
+    that was not measured.
+  </p>
 </section>
 
 <!-- ── features ─────────────────────────────────────────────────────────── -->
 <section id="features">
   <h2>Engineered like a standard library component</h2>
   <p class="sub">The goal is a container you could submit for review: exact contracts,
-  exhaustive tests, honest documentation.</p>
+  systematic tests, documentation that states its limits.</p>
   <div class="grid">
     <div class="card">
       <h3><span class="dot"></span>Any key type</h3>
@@ -356,8 +421,8 @@ m.<span class="f">try_emplace</span>(<span class="s">"beta"</span>, 2);         
     </div>
     <div class="card">
       <h3><span class="dot"></span>Structural modes</h3>
-      <p><code>mode::buckets</code> packs sparse key tails into cacheline pages (best
-      dictionary numbers above); <code>dense_tiers</code> and <code>wide_stems</code>
+      <p><code>mode::buckets</code> packs sparse key tails into cacheline pages (its
+      numbers are in the README's bucket-mode table); <code>dense_tiers</code> and <code>wide_stems</code>
       trade footprint vs hop depth. Same semantics, tested identically.</p>
     </div>
     <div class="card">
@@ -372,7 +437,7 @@ m.<span class="f">try_emplace</span>(<span class="s">"beta"</span>, 2);         
       cross-allocator moves <b>clone node-by-node</b> — never key-by-key rebuilds.</p>
     </div>
     <div class="card">
-      <h3><span class="dot"></span>Exception-safety, proven</h3>
+      <h3><span class="dot"></span>Exception safety, tested</h3>
       <p>Every allocation point is <b>fault-swept</b> with throwing values and failing
       allocators; leak, corruption, and double-destroy counters assert against a
       <code>std::map</code> oracle.</p>
@@ -428,8 +493,7 @@ t.<span class="f">checkpoint</span>();           <span class="c">// what the nex
 <pre><code><span class="c">// dictionary-shaped keys? pack the tails:</span>
 <span class="t">artpp::map</span>&lt;<span class="t">std::string_view</span>, <span class="t">uint64_t</span>,
            <span class="t">artpp::mode</span>::buckets&gt; dict;
-<span class="c">// 78 ns dictionary lookups — 2.8x faster</span>
-<span class="c">// than std::map; scans near absl::btree</span></code></pre>
+<span class="c">// measured in the README's bucket-mode table</span></code></pre>
     </div>
   </div>
 </section>
@@ -468,7 +532,7 @@ cmake -B build -DARTPP_BENCHMARKS=ON      <span class="c"># the compare suite fr
     <div>
       <a href="https://github.com/gofractally/libartpp">source</a> ·
       <a href="https://github.com/gofractally/libartpp#readme">docs</a> ·
-      <a href="results.csv">benchmark data</a><br>
+      benchmark data: <a href="results-m5.csv">M5</a>, <a href="results-x86.csv">x86</a><br>
       benchmarks vendor <a href="https://github.com/armon/libart">armon/libart</a> (BSD-3)
       and use <a href="https://abseil.io">abseil</a>'s btree
     </div>

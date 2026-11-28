@@ -4,14 +4,34 @@
 
 **[Website & benchmark charts](https://gofractally.github.io/libartpp/)**
 
-With the default allocator, point lookups are **1.2–2.0× faster than upstream
-libart on all four benchmark workloads**, 2.0–4.4× faster than
-`absl::btree_map` and 2.4–7.2× faster than `std::map`, in the run described
-under [Performance](#performance) (one machine, Apple silicon). The bundled
-`line_pool` allocator is faster again on three of the four; the fourth
-(uniform integers) was mis-measured, and all of these numbers are being
-re-measured (issue #20; see [Performance](#performance)).
-The invariant behind the numbers: **at
+<!-- generated:intro (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+**Release 0.1.0, measured 2026-11-28 on an Apple M5 Max and on an x86-64 Linux server (AMD EPYC-Turin):**
+
+- **A C++ container where libart is a C library.** libart maps byte strings to
+  `void*` and iterates through callbacks; `artpp::map` has the `std::map`
+  interface, typed keys and values, iterators in both directions,
+  `lower_bound` / `upper_bound`, allocator support and stated exception-safety
+  guarantees ([what the C++ API adds](#compared-with-other-radix-trees)).
+  Point lookups against libart: on the Apple M5 Max 1.14–1.97× faster on all four workloads with both allocators; on the x86-64 server 1.06–1.11× on dictionary words, 0.96–1.05× on clustered strings, 1.44–3.49× on sequential integers and **0.68–0.78× on uniform random integers, which is slower**.
+- **Faster than unodb**, the other general-purpose C++ ART, on both machines:
+  on random 32-byte keys, 10M of them, lookups are 4.76–4.77× (M5) and 4.24–4.36× (x86) faster, inserts 2.94–4.01× (M5) and 2.16–3.49× (x86), ordered scans 11.71–12.38× (M5) and 5.18–5.62× (x86) and `lower_bound` 4.58–4.90× (M5) and 1.94–2.04× (x86); the ranges cover both allocators.
+- **More general than the other C++ ARTs.** art_map cannot hold a key longer
+  than 16 bytes, so it has no string keys. unodb requires that no key be a
+  prefix of another (its text keys go through an encoder that truncates and
+  pads them) and stores values that are byte spans or trivially copyable.
+  `artpp::map` takes byte strings of any content up to 65535 bytes, integers
+  and any type with a `key_codec`, and stores any move-constructible C++
+  value ([details](#compared-with-other-radix-trees)). There is no current measurement
+  against art_map, so no speed claim is made against it.
+
+Against the comparison-based maps, point lookups are 1.72–3.13× `absl::btree_map` and 2.15–6.83× `std::map` on the M5, and 0.87–3.47× and 1.79–8.05× on the x86-64 server (below 1 is slower: uniform random integers with `std::allocator`).
+Where artpp is slower: on the x86-64 server, lookups of uniform random integers (0.68–0.78× libart) and misses on clustered, uniform and sequential keys (0.49–0.87× libart); on both machines, inserts of dictionary words (0.51–0.87× libart), `lower_bound` and erase on uniform random integers (0.49–0.89× and 0.37–0.92× `absl::btree_map`), and ordered scans in the default mode, which are slower than `absl::btree_map`'s in 16 of 16 cells (0.05–0.69×). The tables under [Performance](#performance) show every
+cell, including these.
+
+<!-- /generated:intro -->
+
+The design rule of the lookup path: **at
 most one cold cacheline per level of descent** — headerless tagged-pointer
 dispatch; prefixes fused into the node's own header line; small values inline
 in the handle; a small leaf living **inside the routing node's cacheline** (the
@@ -81,6 +101,7 @@ m.insert(7, "pos");                       // iteration yields -5 before 7
 - [Allocators](#allocators)
 - [Limits and guarantees](#limits-and-guarantees)
 - [Performance](#performance)
+- [Compared with other radix trees](#compared-with-other-radix-trees)
 - [Benchmark suite](#benchmark-suite)
 - [Testing](#testing)
 - [Status and versioning](#status-and-versioning)
@@ -171,8 +192,8 @@ class map;
 
 | Flag | Effect |
 |---|---|
-| `mode::none` | Pure radix: leaves, prefix nodes, and routers that widen `setlist → node_full`. The fastest default for point lookups. |
-| `mode::buckets` | Terminals are *buckets* — packed (suffix, value) pages whose index is kept in total suffix order by insertion, collapsing sparse or deep key tails into one node. Routers appear only when a bucket overflows and bursts. The preferred mode for clustered string keys: on the 236k-word dictionary (the run described under [Performance](#performance)) it runs point lookups ~1.14× faster than the default radix (78 vs 89 ns) and ordered scans ~2.8× faster (2.6 vs 7.3 ns/element — contiguous pages out-scan pointer-chased leaves), and its scans even rival `absl::btree_map` on clustered keys. Buckets cost nothing when off: the engine dead-strips from other modes. |
+| `mode::none` | Pure radix: leaves, prefix nodes, and routers that widen `setlist → node_full`. The default. |
+| `mode::buckets` | Terminals are *buckets* — packed (suffix, value) pages whose index is kept in total suffix order by insertion, collapsing sparse or deep key tails into one node. Routers appear only when a bucket overflows and bursts. Measured against the default mode under [Bucket mode](#bucket-mode): on dictionary words it looks up and scans faster, on clustered strings it scans faster and looks up more slowly, and on sequential integers it is slower at both. Buckets cost nothing when off: the engine dead-strips from other modes. |
 | `mode::adaptive` | Pure radix that watches its own descent: when leaf splits keep landing under deep, narrow paths, those split points collapse to buckets. A middle ground that keeps uniform data bucket-free. |
 | `mode::dense_tiers` | Forces the segmented-bitset cnode density ladder on (`setlist → c2 → c4 → node_full`): sparse fan-out routers stay compact cnodes instead of a sparse `node_full` (14 lines with the default handle, 10 on the `line_pool`). On the `line_pool` this is a **perf-per-byte win for small maps** — below ~3M keys ~40% less RAM and ~2× faster build, as measured by `artpp_widen_probe` — but the gain fades as the map grows (fan-out nodes densify toward `node_full` and leaves come to dominate the footprint), and past ~3M it only adds build churn + pool fragmentation. Usually reached via the `ExpectedSize` hint / [`compact_map`](#compact_map-capacity-hint) rather than set by hand. |
 | `mode::flat_full` | Forces the ladder **off** (`setlist → node_full` direct) even when a capacity hint would enable it — the plain-radix behavior, for find-only or large maps. Same as the default `mode::none`. |
@@ -295,7 +316,7 @@ destroy-and-reconstruct, so a throwing assignment leaves a valid object behind.
 
 | Member | Semantics | Returns |
 |---|---|---|
-| `find(key, T& out)` | Copy the value out. The fastest lookup: one descent, no iterator state. (Copy-out, not a pointer, because small values may live inline in the handle bits.) | `bool` |
+| `find(key, T& out)` | Copy the value out. The direct lookup: one descent, no iterator state, inlined into the caller. (Copy-out, not a pointer, because small values may live inline in the handle bits.) | `bool` |
 | `find_opt(key)` | Copy-out as an optional. | `std::optional<T>` |
 | `find(key)` | STL shape. | `const_iterator` |
 | `contains(key)` | Presence test; never reads the value (cheaper than `find` for allocating `T`). | `bool` |
@@ -312,7 +333,7 @@ destroy-and-reconstruct, so a throwing assignment leaves a valid object behind.
 |---|---|
 | `begin() / end() / cbegin() / cend()` | Bidirectional const iteration in ascending key order. `begin()` does not allocate unless the first element is more than 16 nodes deep. |
 | `rbegin() / rend()` (+`cr` forms) | The same in descending order, through the container's own `const_reverse_iterator` (see [Iterators](#iterators)). |
-| `for_each(f)` | Recursive visitor `f(std::string_view key_bytes, const T&)` in ascending order — faster than the iterator on cache-resident scans (no per-element resumption; not benchmarked in the suite). |
+| `for_each(f)` | Recursive visitor `f(std::string_view key_bytes, const T&)` in ascending order, with no per-element resumption (not benchmarked in the suite). |
 | `for_each_value(f)` | `f(const T&)` in ascending key order without materializing keys. |
 
 ### Capacity, comparison, management
@@ -682,110 +703,403 @@ Neither level is crash consistency: the image is updated in place, so a crash
 
 ## Performance
 
-One run: Apple M5 Max, Apple clang -O3, June 2026, `artpp_bench` (the data is
-[docs/results.csv](docs/results.csv), the charts on the website are drawn from
-it). 236k dictionary words, 885k clustered strings, 1M uniform and 1M
-sequential `uint64_t`; point-lookup latency, fastest of five repetitions. The
-ratios were re-measured on the 0.1.0 code on the same machine under load and
-agree to within about 10%; the absolute times did not, so treat the times as
-indicative. Nothing here has been measured on x86.
+<!-- generated:method (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
 
-**These numbers are being re-measured (issue #20).** The benchmark loop they
-came from could be made up to twice as slow by its own register allocation,
-which is what the uniform `line_pool` row shows; see the first note under the
-table.
+Measured 2026-11-28 on the release code (390e25c), on two machines:
 
-How many times **faster** point lookups are than each baseline (higher is
-better; below 1 is slower):
+- **M5**: Apple M5 Max, macOS 26.3, Apple clang 17, `-O3`. The machine was in use: load averages were
+  2.4–4.8 during the main suite; the three 32-byte-key runs started at 2.9, 44.2, 2.9.
+- **x86**: AMD EPYC-Turin virtual machine (16 vCPUs), x86-64 Linux, clang++ 20, libstdc++ 15, `-O3`, pinned to one core; load average under 2.5.
 
-| workload | allocator | vs libart | vs `absl::btree_map` | vs `std::map` |
-|---|---|---|---|---|
-| dictionary words | `std::allocator` | **1.24×** | 2.04× | 2.39× |
-| | `line_pool` | **1.29×** | 2.12× | 2.49× |
-| clustered strings | `std::allocator` | **1.22×** | 2.22× | 3.17× |
-| | `line_pool` | **1.33×** | 2.42× | 3.47× |
-| uniform `u64` | `std::allocator` | **1.23×** | 2.82× | 4.74× |
-| | `line_pool` | **0.73×** | 1.68× | 2.82× |
-| sequential `u64` | `std::allocator` | **1.98×** | 4.37× | 7.23× |
-| | `line_pool` | **2.21×** | 4.87× | 8.05× |
+The main suite (`artpp_bench`) ran 7 times on each machine. An absolute
+time is the **median** of the 7 runs; a "times faster" figure is the
+**median of the per-run ratios** (baseline time / artpp time, both from the same
+run). Above 1 is faster than the baseline, below 1 is slower. Where the runs
+differ by more than 10 % of the median, the range over the runs follows in
+parentheses. The 32-byte-key and set benchmarks ran fewer times
+(3 on the M5, 2 on the x86 server) and report the **minimum** over the runs, because one
+M5 run started under a load average of 44.
 
-- **The uniform-integer `line_pool` row above is a measurement artifact, not
-  a property of `line_pool`.** An earlier version of this text said the pool
-  was slower on uniform random integers and guessed at the prefetcher. That
-  was wrong. The lookup code, the tree and every cache line touched were the
-  same in the fast and in the slow measurement; what differed was the register
-  allocation of the benchmark loop around the lookup. `find` used to be an
-  out-of-line function: it saves the caller's callee-saved registers in pairs
-  on entry (`stp`) and reloads them on exit (`ldp`). When the compiler happened
-  to keep the loop's running sum, which depends on the previous lookup's
-  result, in the same pair as the map's address, the next lookup could not
-  start until that sum was known, and consecutive lookups stopped overlapping
-  in the out-of-order window: 37 ns became 70 ns per lookup on 1M uniform
-  keys (fully serial lookups take 169 ns). Renaming one register in the
-  compiled loop, with nothing else changed, moves a binary from one state to
-  the other; so did an unrelated 8-byte member added to `line_pool`, by
-  changing the loop's register assignment. The same holds for `lower_bound`
-  (87 against 172 ns). Established on an Apple M5; issue #20 has the
-  disassembly and the experiments.
+The raw output of every run is in [docs/bench/2026-11-28](docs/bench/2026-11-28); the
+medians are [docs/results-m5.csv](docs/results-m5.csv) and
+[docs/results-x86.csv](docs/results-x86.csv); `python3 docs/bench/2026-11-28/summary.py`
+regenerates those files, the charts on the website and every table and figure
+in this section from the raw output. Workloads: 236k dictionary words, 885k
+clustered strings, 1M uniform random and 1M sequential `uint64_t`.
 
-  What was done about it: `find(key, out)` and `contains(key)` are now inlined
-  into their caller, which removes the per-lookup save and restore altogether,
-  and the benchmark's timed loops no longer hold a result in a register across
-  a call. What remains: `lower_bound` and the iterators are out-of-line
-  functions like any other, so a loop that accumulates their results can still
-  land in the slow state by register allocation. If such a loop is hot,
-  measure it, and keep the accumulation out of the loop's registers (fold it
-  into memory inside a small non-inlined function, as `bench/engine.hpp` does).
+<!-- /generated:method -->
 
-  **The numbers in this section are being re-measured** with the corrected
-  benchmark (issue #20). Until then, do not rely on the `line_pool` rows for
-  uniform keys, and treat the others as indicative.
-- **Bucket mode** is the fastest on the dictionary (78 ns, 1.14× the default
-  radix) and its ordered scans are 2–5× faster than the radix modes, close to
-  `absl::btree_map` on clustered strings (6.5 against 6.8 ns per element);
-  btree still scans the dictionary and the integer workloads faster.
-- The structural reason reads win: libart loads a node header on every hop
-  before it can route; artpp routes from the pointer itself, and a small leaf
-  often rides in the routing node's own cacheline.
+### Point lookups
 
-**Inserts** depend on the allocator and the workload:
+<!-- generated:hit (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
 
-| workload | `line_pool` vs `std::allocator` | `line_pool` vs libart | vs `absl::btree_map` | vs `std::map` |
-|---|---|---|---|---|
-| dictionary words | 1.00× | 0.71× | 0.63× | 1.14× |
-| clustered strings | 1.19× | 1.09× | 1.65× | 2.39× |
-| uniform `u64` | 1.32× | 1.16× | 2.32× | 4.60× |
-| sequential `u64` | 1.30× | 1.72× | 2.55× | 7.05× |
+Point lookups of present keys, in random order. `ns` is artpp's time per lookup;
+the other columns say how many times faster artpp is than each baseline.
 
-On the dictionary, libart and `absl::btree_map` build faster than artpp: a
-radix splits more on deeply shared prefixes. With `std::allocator`, artpp
-builds faster than libart only on sequential keys (1.32×) and is 0.71–0.91×
-elsewhere. Reproduce with `-DARTPP_BENCHMARKS=ON` (`bench/`); the regression
-gate is `tools/perf_gate.py`.
+| workload | allocator | M5 ns | M5 vs libart | M5 vs `absl::btree_map` | M5 vs `std::map` | x86 ns | x86 vs libart | x86 vs `absl::btree_map` | x86 vs `std::map` |
+|---|---|---|---|---|---|---|---|---|---|
+| dictionary words | `line_pool` | 110 (103–119) | 1.14× (1.04–1.18) | 1.80× | 2.19× (1.88–2.44) | 87.8 | 1.11× | 2.42× | 2.73× |
+|  | `std::allocator` | 111 | 1.14× | 1.72× (1.66–2.00) | 2.15× (2.07–2.32) | 91.7 | 1.06× | 2.33× | 2.63× |
+| clustered strings | `line_pool` | 129 | 1.35× | 2.42× | 3.85× (3.61–4.14) | 320 (320–356) | 1.05× (0.95–1.06) | 3.02× (2.77–3.08) | 4.33× (3.92–4.39) |
+|  | `std::allocator` | 129 (126–141) | 1.34× | 2.37× | 3.83× (3.65–4.04) | 351 | 0.96× | 2.80× | 3.96× |
+| uniform `u64` | `line_pool` | 41.5 | 1.27× | 2.20× (2.04–2.64) | 4.68× | 107 (106–143) | 0.78× (0.61–0.82) | 1.02× (0.76–1.05) | 2.09× (1.59–3.24) |
+|  | `std::allocator` | 43.2 | 1.24× | 2.13× (2.00–2.64) | 4.54× (4.46–4.93) | 127 (123–137) | 0.68× (0.61–0.70) | 0.87× (0.80–0.89) | 1.79× (1.71–2.54) |
+| sequential `u64` | `line_pool` | 24.4 (23.7–26.9) | 1.97× | 3.13× (2.92–3.45) | 6.83× (6.28–7.03) | 28.3 (27.4–42.7) | 3.49× (2.44–3.83) | 3.47× (2.31–3.64) | 8.05× (5.28–9.17) |
+|  | `std::allocator` | 33.1 (31.3–36.8) | 1.44× (1.34–1.55) | 2.40× (2.21–2.53) | 5.03× (4.60–5.43) | 69.1 | 1.44× | 1.43× | 3.29× (3.26–3.64) |
 
-`for_each` scans are faster than iterator scans when cache-resident; value-only
-iteration (`for_each_value` or an un-keyed iterator walk) is cheaper still.
+Where artpp is slower (every cell below 1 in the table):
+
+- Lookups (hit) against libart: Apple M5 Max: none; AMD EPYC-Turin: clustered strings (0.96× `std::allocator`); uniform `u64` (0.78× `line_pool`, 0.68× `std::allocator`).
+- Lookups (hit) against `absl::btree_map`: Apple M5 Max: none; AMD EPYC-Turin: uniform `u64` (0.87× `std::allocator`).
+- Lookups (hit) against `std::map`: Apple M5 Max: none; AMD EPYC-Turin: none.
+
+On the x86-64 server artpp is slower than libart on uniform random integers and
+about level with it on the two string workloads; on the M5 it is faster in
+every row. The cause of the difference between the machines is not yet known
+(huge pages were tried on the x86-64 server and did not help). On uniform
+random integers `line_pool` lookups run at 1.03× the speed of the
+`std::allocator` map on the M5 and 1.18× on the x86-64 server: `line_pool` is
+not slower on uniform keys on either machine.
+
+<!-- /generated:hit -->
+
+### Other operations
+
+<!-- generated:ops (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+The other operations, per machine. `ns` is artpp's time per operation (per
+element for scans); the ratio columns say how many times faster artpp is.
+libart has no `lower_bound`. Scans are full in-order traversals through the
+iterator; erase removes every other key.
+
+**Apple M5 Max**
+
+| op | workload | `line_pool` ns | vs libart | vs `absl::btree_map` | `std::allocator` ns | vs libart | vs `absl::btree_map` |
+|---|---|---|---|---|---|---|---|
+| inserts | dictionary words | 94.9 | 0.87× | 0.78× | 118 | 0.70× | 0.63× |
+|  | clustered strings | 170 (161–195) | 1.14× (1.02–1.22) | 1.57× (1.46–1.70) | 198 (187–213) | 0.99× (0.87–1.12) | 1.35× (1.30–1.51) |
+|  | uniform `u64` | 48.1 (46.2–54.8) | 1.15× (0.99–1.80) | 1.97× (1.81–2.04) | 58.9 (56.4–97.7) | 0.91× (0.58–1.63) | 1.61× (0.96–1.85) |
+|  | sequential `u64` | 10.4 (9.8–12.6) | 1.91× (1.56–1.93) | 2.78× (2.31–3.03) | 14.2 | 1.39× | 2.05× |
+| misses | dictionary words | 39.0 | 1.32× | 2.13× | 40.7 | 1.26× | 2.04× |
+|  | clustered strings | 97.7 | 1.26× | 2.87× (2.74–3.08) | 98.4 | 1.25× | 2.84× (2.70–3.00) |
+|  | uniform `u64` | 16.2 | 1.20× (1.18–1.31) | 5.52× (5.24–6.11) | 18.0 | 1.09× (1.06–1.23) | 4.97× (4.80–5.73) |
+|  | sequential `u64` | 5.3 | 1.30× | 5.02× | 5.6 (5.0–6.0) | 1.24× (1.13–1.37) | 4.76× (4.52–5.35) |
+| `lower_bound` | dictionary words | 82.5 | n/a | 0.96× | 86.6 | n/a | 0.91× |
+|  | clustered strings | 203 (198–224) | n/a | 1.33× (1.26–1.41) | 203 (199–225) | n/a | 1.33× (1.26–1.41) |
+|  | uniform `u64` | 102 (99.5–114) | n/a | 0.89× (0.86–1.00) | 108 (105–116) | n/a | 0.87× (0.80–0.97) |
+|  | sequential `u64` | 16.5 | n/a | 1.67× | 17.0 | n/a | 1.61× |
+| ordered scans | dictionary words | 8.4 | 0.75× | 0.12× (0.12–0.13) | 8.1 | 0.77× | 0.13× (0.11–0.13) |
+|  | clustered strings | 18.4 | 0.88× | 0.50× (0.49–0.56) | 19.1 | 0.84× | 0.49× |
+|  | uniform `u64` | 15.8 | 0.86× | 0.15× (0.15–0.17) | 19.4 | 0.71× | 0.13× (0.12–0.14) |
+|  | sequential `u64` | 1.6 | 1.04× | 0.41× | 2.0 | 0.86× | 0.35× |
+| erases | dictionary words | 209 (186–224) | 0.90× (0.88–1.00) | 1.11× (1.04–1.44) | 218 (208–234) | 0.86× (0.80–0.93) | 1.05× (0.96–1.30) |
+|  | clustered strings | 287 (276–322) | 0.96× | 1.14× (1.09–1.25) | 287 (271–326) | 0.97× | 1.15× (1.07–1.25) |
+|  | uniform `u64` | 120 (116–129) | 1.10× (1.04–1.15) | 0.92× (0.83–1.07) | 135 (131–275) | 0.97× (0.51–1.01) | 0.81× (0.43–0.86) |
+|  | sequential `u64` | 72.5 (65.6–81.0) | 1.34× (1.10–1.56) | 1.40× (1.12–1.58) | 81.0 (78.5–87.6) | 1.14× (1.07–1.29) | 1.18× (1.12–1.29) |
+
+**AMD EPYC-Turin**
+
+| op | workload | `line_pool` ns | vs libart | vs `absl::btree_map` | `std::allocator` ns | vs libart | vs `absl::btree_map` |
+|---|---|---|---|---|---|---|---|
+| inserts | dictionary words | 97.9 | 0.74× | 1.19× | 142 (141–156) | 0.51× (0.46–0.52) | 0.82× (0.74–0.86) |
+|  | clustered strings | 382 (348–422) | 0.92× (0.81–1.16) | 2.92× (2.61–3.19) | 501 (462–529) | 0.72× (0.68–0.81) | 2.21× (2.08–2.42) |
+|  | uniform `u64` | 70.6 (65.6–91.9) | 1.46× (1.11–1.65) | 1.72× (1.34–1.87) | 83.1 (83.0–111) | 1.22× (0.95–1.30) | 1.47× (1.10–1.49) |
+|  | sequential `u64` | 18.1 (17.9–26.9) | 1.81× (1.23–1.88) | 2.34× (1.58–2.48) | 21.1 | 1.55× | 1.99× (1.92–2.13) |
+| misses | dictionary words | 35.5 | 1.19× | 2.90× | 39.0 | 1.09× | 2.65× |
+|  | clustered strings | 198 (195–239) | 0.66× (0.55–0.70) | 4.65× (3.93–4.75) | 274 | 0.49× (0.46–0.51) | 3.37× |
+|  | uniform `u64` | 23.4 (22.9–31.0) | 0.80× (0.61–0.91) | 4.61× (3.50–5.07) | 29.3 (28.8–35.1) | 0.64× (0.59–0.74) | 3.73× (3.31–3.80) |
+|  | sequential `u64` | 8.5 | 0.87× | 3.45× | 9.2 | 0.81× | 3.19× |
+| `lower_bound` | dictionary words | 83.8 | n/a | 1.21× | 85.0 | n/a | 1.19× |
+|  | clustered strings | 363 | n/a | 2.52× | 553 (544–612) | n/a | 1.65× |
+|  | uniform `u64` | 181 (179–198) | n/a | 0.62× | 226 (223–271) | n/a | 0.49× (0.41–0.50) |
+|  | sequential `u64` | 21.5 | n/a | 1.31× | 25.1 | n/a | 1.12× |
+| ordered scans | dictionary words | 8.5 | 0.98× | 0.24× | 9.0 | 0.93× | 0.22× (0.22–0.24) |
+|  | clustered strings | 38.5 (38.2–56.4) | 1.01× (0.69–1.12) | 0.64× (0.44–0.75) | 48.6 (48.3–72.3) | 0.80× (0.60–0.81) | 0.51× (0.33–0.60) |
+|  | uniform `u64` | 51.4 (50.9–61.4) | 0.85× (0.77–0.93) | 0.06× (0.05–0.07) | 61.2 | 0.72× (0.68–0.77) | 0.05× (0.05–0.06) |
+|  | sequential `u64` | 2.5 | 2.49× | 0.69× (0.65–0.96) | 6.8 | 0.91× | 0.26× (0.24–0.35) |
+| erases | dictionary words | 135 (131–188) | 0.95× (0.75–1.23) | 1.90× (1.47–2.12) | 164 (160–260) | 0.79× (0.49–0.99) | 1.51× (1.06–1.84) |
+|  | clustered strings | 493 (478–547) | 1.02× (0.94–1.08) | 2.15× (1.95–2.25) | 669 (632–749) | 0.77× (0.68–0.80) | 1.59× (1.43–1.70) |
+|  | uniform `u64` | 292 (286–336) | 0.99× (0.90–1.02) | 0.48× (0.40–0.51) | 372 | 0.78× (0.73–0.84) | 0.37× (0.34–0.40) |
+|  | sequential `u64` | 65.3 (63.6–81.2) | 2.02× (1.66–2.34) | 1.82× (1.46–1.95) | 192 (191–227) | 0.68× (0.57–0.77) | 0.62× (0.52–0.65) |
+
+Where artpp is slower (every cell below 1 in the two tables):
+
+- Inserts against libart: Apple M5 Max: dictionary words (0.87× `line_pool`, 0.70× `std::allocator`); clustered strings (0.99× `std::allocator`); uniform `u64` (0.91× `std::allocator`); AMD EPYC-Turin: dictionary words (0.74× `line_pool`, 0.51× `std::allocator`); clustered strings (0.92× `line_pool`, 0.72× `std::allocator`).
+- Inserts against `absl::btree_map`: Apple M5 Max: dictionary words (0.78× `line_pool`, 0.63× `std::allocator`); AMD EPYC-Turin: dictionary words (0.82× `std::allocator`).
+- Misses against libart: Apple M5 Max: none; AMD EPYC-Turin: clustered strings (0.66× `line_pool`, 0.49× `std::allocator`); uniform `u64` (0.80× `line_pool`, 0.64× `std::allocator`); sequential `u64` (0.87× `line_pool`, 0.81× `std::allocator`).
+- Misses against `absl::btree_map`: Apple M5 Max: none; AMD EPYC-Turin: none.
+- `lower_bound` against `absl::btree_map`: Apple M5 Max: dictionary words (0.96× `line_pool`, 0.91× `std::allocator`); uniform `u64` (0.89× `line_pool`, 0.87× `std::allocator`); AMD EPYC-Turin: uniform `u64` (0.62× `line_pool`, 0.49× `std::allocator`).
+- Ordered scans against libart: Apple M5 Max: dictionary words (0.75× `line_pool`, 0.77× `std::allocator`); clustered strings (0.88× `line_pool`, 0.84× `std::allocator`); uniform `u64` (0.86× `line_pool`, 0.71× `std::allocator`); sequential `u64` (0.86× `std::allocator`); AMD EPYC-Turin: dictionary words (0.98× `line_pool`, 0.93× `std::allocator`); clustered strings (0.80× `std::allocator`); uniform `u64` (0.85× `line_pool`, 0.72× `std::allocator`); sequential `u64` (0.91× `std::allocator`).
+- Ordered scans against `absl::btree_map`: Apple M5 Max: dictionary words (0.12× `line_pool`, 0.13× `std::allocator`); clustered strings (0.50× `line_pool`, 0.49× `std::allocator`); uniform `u64` (0.15× `line_pool`, 0.13× `std::allocator`); sequential `u64` (0.41× `line_pool`, 0.35× `std::allocator`); AMD EPYC-Turin: dictionary words (0.24× `line_pool`, 0.22× `std::allocator`); clustered strings (0.64× `line_pool`, 0.51× `std::allocator`); uniform `u64` (0.06× `line_pool`, 0.05× `std::allocator`); sequential `u64` (0.69× `line_pool`, 0.26× `std::allocator`).
+- Erases against libart: Apple M5 Max: dictionary words (0.90× `line_pool`, 0.86× `std::allocator`); clustered strings (0.96× `line_pool`, 0.97× `std::allocator`); uniform `u64` (0.97× `std::allocator`); AMD EPYC-Turin: dictionary words (0.95× `line_pool`, 0.79× `std::allocator`); clustered strings (0.77× `std::allocator`); uniform `u64` (0.99× `line_pool`, 0.78× `std::allocator`); sequential `u64` (0.68× `std::allocator`).
+- Erases against `absl::btree_map`: Apple M5 Max: uniform `u64` (0.92× `line_pool`, 0.81× `std::allocator`); AMD EPYC-Turin: uniform `u64` (0.48× `line_pool`, 0.37× `std::allocator`); sequential `u64` (0.62× `std::allocator`).
+
+In short: artpp inserts dictionary words more slowly than libart on both
+machines, and its default-mode scans are slower than `absl::btree_map`'s in
+every cell; integer inserts with `line_pool` are faster than libart's on both
+machines. The same tree on `line_pool` instead of `std::allocator` inserts
+1.14–1.37× as fast on the M5 and 1.17–1.45× on the x86-64 server, and
+looks up 1.00–1.37× and 1.04–2.46× as fast.
+
+<!-- /generated:ops -->
+
+### Bucket mode
+
+<!-- generated:buckets (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+`mode::buckets` on the `line_pool`, against the default mode on the same
+allocator ("vs default mode": above 1 means buckets are faster) and against the
+baselines:
+
+| workload | machine | hit ns | vs default mode | vs libart | scan ns/element | vs default mode | vs `absl::btree_map` |
+|---|---|---|---|---|---|---|---|
+| dictionary words | M5 | 94.6 (89.2–101) | 1.19× (1.08–1.20) | 1.35× (1.23–1.42) | 2.7 | 3.10× (2.82–3.18) | 0.37× (0.33–0.40) |
+|  | x86 | 82.0 | 1.07× | 1.19× | 3.2 | 2.62× | 0.62× |
+| clustered strings | M5 | 169 (162–180) | 0.76× | 1.04× | 8.6 | 2.15× | 1.10× (1.06–1.19) |
+|  | x86 | 376 | 0.86× (0.84–0.95) | 0.89× | 15.7 | 2.49× (2.45–3.51) | 1.57× (1.54–1.88) |
+| uniform `u64` | M5 | 42.1 | 1.00× | 1.28× (1.21–1.39) | 3.8 (3.5–4.0) | 4.21× (3.95–4.48) | 0.67× (0.59–0.71) |
+|  | x86 | 68.8 (68.1–89.9) | 1.56× | 1.25× (0.96–1.28) | 6.0 (5.9–8.1) | 8.65× (6.31–10.05) | 0.55× (0.45–0.58) |
+| sequential `u64` | M5 | 54.4 (50.7–56.5) | 0.46× (0.43–0.48) | 0.90× | 9.1 | 0.18× | 0.08× |
+|  | x86 | 161 | 0.18× (0.17–0.27) | 0.62× | 20.1 | 0.12× | 0.09× (0.08–0.12) |
+
+On dictionary words, on both machines, bucket mode looks up 1.07–1.19× as fast as
+the default mode and scans 2.62–3.10× as fast; on clustered strings its scans are
+1.10–1.57× `absl::btree_map`'s. On dictionary words its scans are still slower
+than `absl::btree_map`'s, and on sequential integers bucket mode is slower than
+the default mode at both lookups and scans.
+
+<!-- /generated:buckets -->
+
+### 32-byte keys
+
+<!-- generated:buffer (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+Random 32-byte keys (hashes, UUIDs, composite keys), 10M of them, each
+container built and measured on its own (`bench/bench_buffer.cpp`; unodb on the
+identical keys with `bench/bench_buffer_unodb.cpp`, as
+`unodb::db<unodb::key_view, std::uint64_t>`). Minimum over the runs
+(3 on the M5, 2 on the x86 server); scan is per element. art_map is not in the table: the
+benchmark source records that it does not compile for a key longer than 16
+bytes.
+
+| ns per op | M5 insert | M5 hit | M5 scan | M5 `lower_bound` | x86 insert | x86 hit | x86 scan | x86 `lower_bound` |
+|---|---|---|---|---|---|---|---|---|
+| `artpp::map (line_pool)` | 111.6 | 68.2 | 17.15 | 119.6 | 235.9 | 211.4 | 59.72 | 361.2 |
+| `artpp::map (std::allocator)` | 152.0 | 68.3 | 18.13 | 127.8 | 381.3 | 216.9 | 55.04 | 380.5 |
+| libart | 140.4 | 92.8 | 13.03 | n/a | 665.3 | 163.4 | 41.99 | n/a |
+| unodb | 447.2 | 325.0 | 212.26 | 585.9 | 823.6 | 920.7 | 309.24 | 738.6 |
+| `absl::btree_map` | 1040.8 | 1071.3 | 10.49 | 1034.1 | 1914.0 | 1888.0 | 43.33 | 2049.6 |
+| `std::map` | 1378.8 | 1387.8 | 72.93 | 1393.6 | 2123.7 | 3274.5 | 210.11 | 3377.4 |
+| `std::unordered_map` | 202.2 | 91.7 | n/a | n/a | 1092.9 | 280.6 | n/a | n/a |
+
+How many times faster artpp is on each operation (below 1 is slower):
+
+| artpp allocator | times faster than | M5 insert | M5 hit | M5 scan | M5 `lower_bound` | x86 insert | x86 hit | x86 scan | x86 `lower_bound` |
+|---|---|---|---|---|---|---|---|---|---|
+| `line_pool` | unodb | 4.01× | 4.77× | 12.38× | 4.90× | 3.49× | 4.36× | 5.18× | 2.04× |
+|  | libart | 1.26× | 1.36× | 0.76× | n/a | 2.82× | 0.77× | 0.70× | n/a |
+|  | `absl::btree_map` | 9.33× | 15.71× | 0.61× | 8.65× | 8.11× | 8.93× | 0.73× | 5.67× |
+|  | `std::map` | 12.35× | 20.35× | 4.25× | 11.65× | 9.00× | 15.49× | 3.52× | 9.35× |
+|  | `std::unordered_map` | 1.81× | 1.34× | n/a | n/a | 4.63× | 1.33× | n/a | n/a |
+| `std::allocator` | unodb | 2.94× | 4.76× | 11.71× | 4.58× | 2.16× | 4.24× | 5.62× | 1.94× |
+|  | libart | 0.92× | 1.36× | 0.72× | n/a | 1.74× | 0.75× | 0.76× | n/a |
+|  | `absl::btree_map` | 6.85× | 15.69× | 0.58× | 8.09× | 5.02× | 8.70× | 0.79× | 5.39× |
+|  | `std::map` | 9.07× | 20.32× | 4.02× | 10.90× | 5.57× | 15.10× | 3.82× | 8.88× |
+|  | `std::unordered_map` | 1.33× | 1.34× | n/a | n/a | 2.87× | 1.29× | n/a | n/a |
+
+Against unodb artpp is faster on every operation on both machines: lookups
+4.76–4.77× (M5) and 4.24–4.36× (x86), inserts
+2.94–4.01× and 2.16–3.49×, ordered scans
+11.71–12.38× and 5.18–5.62×, `lower_bound`
+4.58–4.90× and 1.94–2.04×. Against libart, lookups are
+1.36× on the M5 and 0.75–0.77× on the x86-64 server, where artpp is slower.
+Ordered scans are slower than libart's and `absl::btree_map`'s on both machines
+(0.58–0.61× and 0.73–0.79× `absl::btree_map`).
+
+<!-- /generated:buffer -->
 
 ### `artpp::set` — keys-only ordered set
 
 `artpp::set<Key>` is the map's value-free sibling — a thin facade over
 `map<Key, none_t>` that shares the radix core verbatim, elides the value path, and
 lets short keys ride entirely inside the routing handle (*suffix-in-handle*, no leaf
-allocation). Measured **separately** from the table above — its own methodology:
-2M keys, `std::allocator` / `operator new` (**not** `line_pool`), find = min-of-7
-over a shuffled all-present probe (`bench/ordered_bench.cpp`):
+allocation). It is measured separately from the tables above, with its own
+method:
 
-| 2M keys | `artpp::set` find · B/key | `absl::btree_set` | `std::set` |
-|---|---|---|---|
-| random 16B | **63 ns** · 94 | 378 ns (6.0×) · 26 | 869 ns (13.7×) · 56 |
-| alnum 16B | **69 ns** · 41 | 376 ns (5.5×) · 26 | 884 ns (12.9×) · 56 |
-| short 3–7B | **61 ns** · 26 | 418 ns (6.9×) · 26 | 843 ns (13.9×) · 56 |
+<!-- generated:set (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
 
-`artpp::set` finds **5.5–6.9× faster than `absl::btree_set`** and ~13× faster than
-`std::set`. The trade is build cost and footprint: btree builds ~1.5× faster and
-stays denser on high-entropy keys (26 vs 94 B/key) — but `artpp::set` **ties** btree's
-bytes/key on short keys, where suffix-in-handle elides the leaf entirely. These use
-`operator new`; the set has not been measured on the `line_pool`.
+2M keys per key set (1.8M for the short keys), `std::allocator` behind a
+counting allocator (**not** `line_pool`), find = fastest of 7 passes over a
+shuffled all-present probe, insert = build time per key
+(`bench/ordered_bench.cpp`). Minimum over the runs (3 on the M5, 2 on the x86 server);
+the factor in parentheses is how many times faster `artpp::set` finds.
+
+| keys | machine | `artpp::set` find ns | insert ns | B/key | `absl::btree_set` find ns | insert ns | B/key | `std::set` find ns | insert ns | B/key |
+|---|---|---|---|---|---|---|---|---|---|---|
+| random 16 B | M5 | 61.8 | 66.1 | 94.3 | 383.6 (6.21×) | 37.1 | 26.4 | 992.0 (16.05×) | 172.2 | 56.0 |
+|  | x86 | 246.6 | 271.9 | 94.3 | 1046.4 (4.24×) | 308.5 | 35.4 | 2130.1 (8.64×) | 573.6 | 64.0 |
+| alphanumeric 16 B | M5 | 71.5 | 103.8 | 41.0 | 373.2 (5.22×) | 38.0 | 26.4 | 948.0 (13.26×) | 161.8 | 56.0 |
+|  | x86 | 318.8 | 291.6 | 41.0 | 1090.4 (3.42×) | 269.1 | 35.4 | 1804.3 (5.66×) | 602.8 | 64.0 |
+| short 3–7 B | M5 | 62.0 | 96.1 | 26.4 | 370.6 (5.98×) | 52.1 | 26.4 | 901.4 (14.54×) | 203.9 | 56.0 |
+|  | x86 | 161.1 | 89.6 | 26.4 | 627.6 (3.90×) | 84.3 | 35.4 | 1242.5 (7.71×) | 373.2 | 64.0 |
+
+`artpp::set` finds 5.22–6.21× faster than `absl::btree_set` on the M5 and
+3.42–4.24× on the x86-64 server (13.26–16.05× and
+5.66–8.64× faster than `std::set`). Building is a different matter: per key,
+`artpp::set` inserts 0.37–0.56× as fast as `absl::btree_set` on the M5 and
+0.92–1.13× on the x86-64 server (below 1 is slower), and it takes more memory on
+the 16-byte key sets (the B/key columns). The set has not been measured on the
+`line_pool`.
+
+<!-- /generated:set -->
+
+### The same lookup at two speeds
+
+While this release was prepared, one lookup routine on one tree was found to
+run at two speeds, the slower about half the faster, depending only on the
+register allocation of the loop that called it (issue #20 has the disassembly
+and the experiments; established on an Apple M5). `find` used to be an
+out-of-line function: it saves the caller's callee-saved registers in pairs on
+entry and reloads them on exit. When the compiler happened to keep a value
+that depends on the previous lookup's result (a running sum, say) in the same
+pair as the map's address, the next lookup could not start until that value
+was known, and consecutive lookups stopped overlapping in the out-of-order
+window. An earlier version of this README took the slow state for a property
+of `line_pool` on uniform random integers. It was not: see the `line_pool`
+rows under [Point lookups](#point-lookups).
+
+What was done about it: `find(key, out)` and `contains(key)` are now inlined
+into their caller (`ARTPP_LOOKUP_INLINE`; define it empty to opt out), which
+removes the per-lookup save and restore, and the benchmark's timed loops no
+longer hold a result in a register across a call. What remains:
+`lower_bound` and the iterators are out-of-line functions like any other, so a
+loop that accumulates their results can still land in the slow state by
+register allocation. If such a loop is hot, measure it, and keep the
+accumulation out of the loop's registers (fold it into memory inside a small
+non-inlined function, as `bench/engine.hpp` does).
+
+## Compared with other radix trees
+
+### libart
+
+[libart](https://github.com/armon/libart) is a C library. `art_insert`,
+`art_search` and `art_delete` take a key as `const unsigned char*` with a
+length and a value as `void*`; iteration is by callback (`art_iter`,
+`art_iter_prefix`), and `art_minimum` / `art_maximum` return the first and the
+last leaf. The benchmarks vendor it unmodified (`external/libart`). What
+`artpp::map` adds by being a C++ container:
+
+- **The `std::map` interface**: `find`, `contains`, `at`, `operator[]`,
+  `insert_or_assign`, `emplace` / `try_emplace`, `erase` by key and by
+  iterator, `size`, `swap`, `==` ([API reference](#api-reference)).
+- **Typed keys** through [`key_codec`](#key-types-and-key_codec): strings,
+  string views, byte vectors and every integral type are built in, and
+  integers iterate in numeric order, negatives included. Other types get a
+  codec specialization, or the optional [psio adapter](#arbitrary-key-types-via-psio)
+  (doubles, reflected structs). libart takes bytes; encoding them is the
+  caller's work.
+- **Ordered iteration in both directions** through iterators (`begin` / `end`,
+  `rbegin` / `rend`, range-`for`). libart iterates forward, through a callback.
+- **`lower_bound` / `upper_bound` / `equal_range`.** libart has no call that
+  positions at the first key not less than a given one.
+- **Value semantics.** A mapped value is a C++ object that the container
+  constructs in place and destroys, including non-trivial types such as
+  `std::string` and move-only types. libart stores a `void*`; what it points
+  to is the caller's to allocate and free.
+- **Allocator awareness.** Every node and every value goes through a standard
+  allocator, PMR included; the bundled [`line_pool`](#artppline_pool) adds
+  4-byte handles and file-backed images that reopen without a rebuild. libart
+  calls `calloc` and `free`.
+- **`artpp::set`**, the keys-only container.
+- **Structural modes** (`buckets`, `adaptive`, `dense_tiers`, `wide_stems`)
+  with the same semantics ([Modes](#modes)).
+- **Exception-safety guarantees**, stated per operation and tested by fault
+  injection ([Limits and guarantees](#limits-and-guarantees)).
+- **Stack use that does not grow with the depth of the tree** (same section).
+  libart's insert, delete, iteration and destroy are recursive, one call per
+  level.
+
+What libart has that artpp does not:
+
+- **It is C.** It can be called from C and from any language with a C foreign
+  function interface. artpp needs a C++20 compiler, GCC or Clang.
+- **It is small**: two files, `art.c` and `art.h`, about 800 lines together.
+- **`art_iter_prefix`** visits every key with a given prefix in one call.
+  artpp has no dedicated prefix call. The equivalent for byte-string keys is
+  `lower_bound(prefix)` followed by iteration for as long as the key starts
+  with the prefix.
+
+`art_insert_no_replace` corresponds to `emplace`, and `art_minimum` /
+`art_maximum` to `begin()` and `--end()`.
+
+<!-- generated:compare-libart (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+Measured against libart ([Performance](#performance), both allocators):
+Point lookups against libart: on the Apple M5 Max 1.14–1.97× faster on all four workloads with both allocators; on the x86-64 server 1.06–1.11× on dictionary words, 0.96–1.05× on clustered strings, 1.44–3.49× on sequential integers and **0.68–0.78× on uniform random integers, which is slower**.
+Inserts are 0.70–1.14× (M5) and 0.51–0.92× (x86) libart's speed on
+the two string workloads and 0.91–1.91× and 1.22–1.81× on the two
+integer workloads; below 1 is slower, and dictionary words are slower on both
+machines. On 32-byte keys at 10M, lookups are
+1.36× libart's speed on the M5 and
+0.75–0.77× on the x86-64 server.
+
+<!-- /generated:compare-libart -->
+
+### unodb
+
+[unodb](https://github.com/laurynas-biveinis/unodb) is a C++20 ART library and
+the other general-purpose C++ ART measured here. The statements below are from
+its README and sources at commit `93f6977`, the checkout the M5 benchmark was
+built from.
+
+Where artpp is more general:
+
+- **Keys.** unodb takes integral keys (its README: "only `std::uint64_t` is
+  tested at this time") and variable-length `key_view` keys, with the
+  restriction "that no full length key may be a prefix of another key". Text
+  keys therefore go through its `key_encoder`, which truncates them to a
+  maximum length and pads them, and decoding such a key back to text is not
+  supported. artpp stores any byte string of up to 65535 bytes as it is, a key
+  may be a prefix of another, and iteration returns the key.
+- **Values.** unodb stores `value_view` byte spans, which it copies, or a
+  trivially copyable type (a `static_assert` in `art_internal_impl.hpp`).
+  artpp stores any move-constructible type, including non-trivial and
+  move-only ones, and destroys it.
+- **Interface.** unodb's documented API is `get`, `insert`, `remove`, `clear`,
+  `empty` and a family of `scan` callbacks. artpp has the `std::map`
+  interface: iterators, `lower_bound` / `upper_bound`, and an allocator
+  parameter.
+- **Dependencies.** unodb requires Boost (Boost.Container) and, on Intel
+  processors, SSE4.1 at least. artpp is header-only with no dependencies and
+  needs no more than SSE2 on x86-64.
+
+Where unodb offers what artpp does not:
+
+- **Concurrency.** `olc_db` is a concurrent tree (optimistic lock coupling
+  with quiescent-state-based reclamation) and `mutex_db` a mutex-guarded one.
+  artpp has the thread safety of a standard container and no concurrent
+  variant.
+- **MSVC** is a supported compiler. artpp supports GCC and Clang only.
+
+<!-- generated:compare-unodb (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+Measured against unodb ([32-byte keys](#32-byte-keys)): on random 32-byte keys, 10M of them, lookups are 4.76–4.77× (M5) and 4.24–4.36× (x86) faster, inserts 2.94–4.01× (M5) and 2.16–3.49× (x86), ordered scans 11.71–12.38× (M5) and 5.18–5.62× (x86) and `lower_bound` 4.58–4.90× (M5) and 1.94–2.04× (x86); the ranges cover both allocators.
+unodb was run single-threaded as `unodb::db`; its concurrent tree was not
+measured.
+
+<!-- /generated:compare-unodb -->
+
+### art_map
+
+[art_map](https://github.com/justinasvd/art_map) is, in the words of unodb's
+README, "a C++14 template library providing `std::`-like interface over the
+ART data structure". Its key must fit in one integer of at most 16 bytes:
+`bench/bench_buffer.cpp` records that a 32-byte key fails to compile
+(`static_assert`, "Unsupported key type"). So art_map cannot hold strings or
+other variable-length keys, nor fixed-width keys longer than 16 bytes, and
+artpp can. That is a statement about generality only. art_map was not
+measured for this release, and nothing here says that artpp is faster than
+art_map on the keys art_map supports.
 
 ## Benchmark suite
 
@@ -808,11 +1122,20 @@ strings), `uniform` and `sequential` (typed `uint64_t`). Ops: insert, point
 hit, point miss, `lower_bound`, full ordered scan, erase (libart has no
 `lower_bound`, so it has no row for it). Results print as a table and land
 in `results.csv` (one row per contestant × workload × op) for charting.
+The same build has `artpp_bench_buffer` (the [32-byte keys](#32-byte-keys);
+unodb on the same keys is `bench/bench_buffer_unodb.cpp`, built by hand against
+a unodb checkout as its header comment describes) and `artpp_ordered_bench`
+(the [set](#artppset--keys-only-ordered-set) table).
 
 ```sh
 cmake -B build -DARTPP_BENCHMARKS=ON && cmake --build build -j
-./build/bin/artpp_bench            # [N] [scan_reps] [csv_path]
+./build/bin/artpp_bench            # [N] [scan_reps] [csv_path] [contestants]
+./build/bin/artpp_bench_buffer 10000000
+./build/bin/artpp_ordered_bench
 ```
+
+The published numbers are several such runs per machine, summarized by
+`python3 docs/bench/2026-11-28/summary.py` ([Performance](#performance)).
 
 `tools/perf_gate.py` is the regression gate: it builds this same benchmark
 against the working tree and against a baseline commit's headers, runs the two
@@ -862,7 +1185,7 @@ bytes for replay.
 
 ## Status and versioning
 
-The current version is **0.1.0**, the first release. Before 1.0 the API may
+The current version is **0.1.0** (2026-11-28), the first release. Before 1.0 the API may
 change between minor versions; changes are recorded in
 [CHANGELOG.md](CHANGELOG.md). The on-disk format of a file-backed `line_pool`
 is **specific to the library version**: a store is only guaranteed to open
