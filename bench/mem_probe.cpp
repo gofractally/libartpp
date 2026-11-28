@@ -5,9 +5,10 @@
 //   * pool-backed artpp:  pool.used_lines()*128 + pool.used_term_units()*16 —
 //     the exact bytes the line_pool handed out (its nodes are mmap'd, not malloc'd).
 //   * everything else (libart, absl::btree_map, std::map, std::allocator-artpp):
-//     the malloc default zone's `size_in_use` delta across the build — the real
+//     the allocator's in-use total, as a delta across the build — the real
 //     resident bytes including the allocator's own rounding/headers, which a
-//     malloc-per-node structure genuinely pays.
+//     malloc-per-node structure genuinely pays. Apple: the default malloc zone's
+//     `size_in_use`. glibc: mallinfo2() (arena bytes in use plus mmap'd chunks).
 // Both are "bytes the structure occupies"; the methods differ because the systems
 // do. Reported as total and bytes/key. Build with -DARTPP_BENCHMARKS=ON.
 #include "contestants.hpp"
@@ -21,15 +22,26 @@
 #include <string>
 #include <vector>
 
+#if defined(__APPLE__)
 #include <malloc/malloc.h>
+#elif defined(__GLIBC__)
+#include <malloc.h>
+#else
+#error "mem_probe needs the allocator's in-use total: Apple malloc zones or glibc mallinfo2"
+#endif
 
 using namespace artpp_bench;
 
 static size_t zone_in_use()
 {
+#if defined(__APPLE__)
    malloc_statistics_t s{};
    malloc_zone_statistics(malloc_default_zone(), &s);
    return s.size_in_use;
+#else
+   const struct mallinfo2 m = mallinfo2();
+   return size_t(m.uordblks) + size_t(m.hblkhd);  // in-use arena bytes + mmap'd chunks
+#endif
 }
 
 // Build contestant C over `keys` in isolation; return its footprint in bytes.

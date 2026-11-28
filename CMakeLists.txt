@@ -189,11 +189,19 @@ if(ARTPP_BENCHMARKS)
    target_compile_options(artpp_widen_probe PRIVATE -O3 -DNDEBUG -Wall -Werror=switch)
    set_target_properties(artpp_widen_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
-   # memory footprint probe: bytes/key per contestant per distribution (run alone)
-   add_executable(artpp_mem_probe bench/mem_probe.cpp)
-   target_link_libraries(artpp_mem_probe PRIVATE artpp artpp_vendor_libart absl::btree)
-   target_compile_options(artpp_mem_probe PRIVATE -O3 -DNDEBUG -Wall -Werror=switch)
-   set_target_properties(artpp_mem_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+   # memory footprint probe: bytes/key per contestant per distribution (run alone). It reads
+   # the allocator's own in-use total: the malloc zone statistics on Apple platforms,
+   # mallinfo2() on glibc (2.33 or later). Any other C library: the target is left out.
+   include(CheckCXXSymbolExists)
+   check_cxx_symbol_exists(mallinfo2 "malloc.h" ARTPP_HAVE_MALLINFO2)
+   if(APPLE OR ARTPP_HAVE_MALLINFO2)
+      add_executable(artpp_mem_probe bench/mem_probe.cpp)
+      target_link_libraries(artpp_mem_probe PRIVATE artpp artpp_vendor_libart absl::btree)
+      target_compile_options(artpp_mem_probe PRIVATE -O3 -DNDEBUG -Wall -Werror=switch)
+      set_target_properties(artpp_mem_probe PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+   else()
+      message(STATUS "artpp_mem_probe: not built (needs Apple malloc zones or glibc mallinfo2)")
+   endif()
 
    # the artpp/libart ratio regression gate (machine-calibrated baseline; run alone)
    add_executable(artpp_perf_gate bench/perf_gate.cpp)
