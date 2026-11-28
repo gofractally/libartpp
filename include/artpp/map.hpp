@@ -51,6 +51,17 @@
 #include <emmintrin.h>
 #endif
 
+// The point lookups find(key, out) and contains(key) are forced inline: see the note at
+// map::find. Define ARTPP_LOOKUP_INLINE (empty) before including this header to leave the
+// decision to the compiler.
+#ifndef ARTPP_LOOKUP_INLINE
+#if defined(__GNUC__) || defined(__clang__)
+#define ARTPP_LOOKUP_INLINE [[gnu::always_inline]]
+#else
+#define ARTPP_LOOKUP_INLINE
+#endif
+#endif
+
 namespace artpp
 {
    // Compile-time structural policy — a flag set, combinable with operator|:
@@ -1552,7 +1563,18 @@ namespace detail  // implementation types & node helpers — not part of the pub
       // (Copy-out, not pointer, because a small value can live INLINE in the pointer bits.)
       // VALUE API — constrained OFF for a set (HasValue==false): a set stores no value, so
       // a value copy-out is meaningless; use contains()/the iterator-returning find() instead.
-      bool find(key_param k, T& out) const
+      //
+      // Inlined into its caller (ARTPP_LOOKUP_INLINE). Out of line, the function saves ten
+      // callee-saved registers in pairs on entry and reloads them on exit, and the caller's
+      // registers go through those pairs on EVERY lookup. When the compiler keeps a value that
+      // depends on a lookup's result (a running sum, say) in the same pair as something the
+      // next lookup needs (this map's address), the next lookup cannot start until that value
+      // is known, and independent lookups stop overlapping in the out-of-order window:
+      // measured on an Apple M5, 1M random uint64 keys, 37 ns per lookup became 70 ns with
+      // nothing changed but the caller's register allocation (issue #20). Inlined there is no
+      // per-lookup save and restore at all (32 ns). The price is code size at each call
+      // site; define ARTPP_LOOKUP_INLINE empty to get the out-of-line function back.
+      ARTPP_LOOKUP_INLINE bool find(key_param k, T& out) const
          requires(HasValue)
       {
          scratch_t        ks_;
@@ -1601,7 +1623,8 @@ namespace detail  // implementation types & node helpers — not part of the pub
       }
       // Presence test WITHOUT reading the value — find() copies it out (a real cost for
       // allocating T like std::string), a membership test never needs to.
-      bool contains(key_param k) const
+      // Inlined into its caller for the same reason as find(k, out).
+      ARTPP_LOOKUP_INLINE bool contains(key_param k) const
       {
          scratch_t        ks_;
          std::string_view key = enc_(k, ks_);
