@@ -24,6 +24,7 @@ option(ARTPP_TESTS      "Build artpp tests"                          ${ARTPP_TOP
 option(ARTPP_BENCHMARKS "Build benchmark/compare suite (libart, absl::btree)" OFF)
 option(ARTPP_WITH_PSIO  "Enable the psio key-format codec adapter"   OFF)
 option(ARTPP_FUZZER     "Build the coverage-guided libFuzzer target (-fsanitize=fuzzer)" OFF)
+option(ARTPP_BENCH_FILEBACKED "Build artpp_bench_filebacked alone (needs the Boost headers)" OFF)
 set(ARTPP_PSIO_SOURCE_DIR "" CACHE PATH "Existing psio checkout (repo root) to use instead of fetching")
 
 # ── the library: header-only ─────────────────────────────────────────────────
@@ -229,4 +230,25 @@ if(ARTPP_BENCHMARKS)
    target_link_libraries(artpp_ordered_bench PRIVATE artpp absl::btree)
    target_compile_options(artpp_ordered_bench PRIVATE -O3 -DNDEBUG -Wall -Werror=switch)
    set_target_properties(artpp_ordered_bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+endif()
+
+# ── file-backed comparison ───────────────────────────────────────────────────
+# artpp::map on a file-backed line_pool against boost::multi_index_container in a
+# Boost.Interprocess managed mapped file (bench/bench_filebacked.cpp). Part of
+# ARTPP_BENCHMARKS, or on its own with ARTPP_BENCH_FILEBACKED (no libart, no abseil).
+# Needs only the Boost headers (Interprocess and MultiIndex are header-only); without
+# them the target is left out.
+if(ARTPP_BENCHMARKS OR ARTPP_BENCH_FILEBACKED)
+   find_path(ARTPP_BOOST_INCLUDE_DIR
+             NAMES boost/interprocess/managed_mapped_file.hpp
+             HINTS ${BOOST_ROOT} ${Boost_INCLUDE_DIR} /opt/homebrew/include /usr/local/include)
+   if(ARTPP_BOOST_INCLUDE_DIR AND EXISTS "${ARTPP_BOOST_INCLUDE_DIR}/boost/multi_index_container.hpp")
+      add_executable(artpp_bench_filebacked bench/bench_filebacked.cpp)
+      target_link_libraries(artpp_bench_filebacked PRIVATE artpp)
+      target_include_directories(artpp_bench_filebacked SYSTEM PRIVATE ${ARTPP_BOOST_INCLUDE_DIR})
+      target_compile_options(artpp_bench_filebacked PRIVATE -O3 -DNDEBUG -Wall -Werror=switch)
+      set_target_properties(artpp_bench_filebacked PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+   else()
+      message(STATUS "artpp_bench_filebacked: Boost headers (Interprocess, MultiIndex) not found - skipped")
+   endif()
 endif()
