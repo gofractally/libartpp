@@ -23,6 +23,7 @@
       <a href="#why">Why</a>
       <a href="#benchmarks">Benchmarks</a>
       <a href="#keys32">32-byte&nbsp;keys</a>
+      <a href="#filebacked">File-backed</a>
       <a href="#compared">Compared</a>
       <a href="#features">Features</a>
       <a href="#start">Get&nbsp;started</a>
@@ -229,7 +230,7 @@ m.<span class="f">try_emplace</span>(<span class="s">"beta"</span>, 2);         
     <div class="fig"><img loading="lazy" src="charts/x86/sequential_scan.svg" alt="Ordered scan, ns per element, sequential u64, AMD EPYC-Turin, median ns: artpp::map (line_pool) 2.5, artpp::map&lt;buckets&gt; 20.1, artpp::map (std::allocator) 6.8, libart 6.2, absl::btree_map 1.7, std::map 4.0"></div>
   </div>
   <p class="method">
-    Full in-order traversals through the iterator. In the default mode artpp scans more slowly than <code>absl::btree_map</code> in 16 of 16 cells. <code>mode::buckets</code> stores key tails in packed pages: on dictionary words it scans 2.62–3.10× as fast as the default mode, and on clustered strings 1.10–1.57× as fast as <code>absl::btree_map</code>; on sequential integers it is slower than the default mode. Where artpp is slower (ratios are artpp's speed relative to the baseline; the README has the full table):
+    Full in-order traversals (artpp through <code>for_each_value</code>). In the default mode artpp scans more slowly than <code>absl::btree_map</code> in 16 of 16 cells. <code>mode::buckets</code> stores key tails in packed pages: on dictionary words it scans 2.62–3.10× as fast as the default mode, and on clustered strings 1.10–1.57× as fast as <code>absl::btree_map</code>; on sequential integers it is slower than the default mode. Where artpp is slower (ratios are artpp's speed relative to the baseline; the README has the full table):
   </p>
   <ul class="method">
     <li>Ordered scans against libart: Apple M5 Max: dictionary words (0.75× <code>line_pool</code>, 0.77× <code>std::allocator</code>); clustered strings (0.88× <code>line_pool</code>, 0.84× <code>std::allocator</code>); uniform <code>u64</code> (0.86× <code>line_pool</code>, 0.71× <code>std::allocator</code>); sequential <code>u64</code> (0.86× <code>std::allocator</code>); AMD EPYC-Turin: dictionary words (0.98× <code>line_pool</code>, 0.93× <code>std::allocator</code>); clustered strings (0.80× <code>std::allocator</code>); uniform <code>u64</code> (0.85× <code>line_pool</code>, 0.72× <code>std::allocator</code>); sequential <code>u64</code> (0.91× <code>std::allocator</code>).</li>
@@ -241,7 +242,7 @@ m.<span class="f">try_emplace</span>(<span class="s">"beta"</span>, 2);         
   <!-- generated:method (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
 
   <p class="method">
-    Methodology: measured 2026-11-28 on the release code (390e25c). M5: Apple M5 Max, macOS 26.3, Apple clang 17, <code>-O3</code>; the machine was in use (load averages 2.4–4.8 during the main suite; the three 32-byte-key runs started at 2.9, 44.2, 2.9). x86: AMD EPYC-Turin virtual machine (16 vCPUs), x86-64 Linux, clang++ 20, libstdc++ 15, <code>-O3</code>, pinned to one core; load average under 2.5. The main suite ran 7 times per machine: times are medians, ratios are medians of the per-run ratios. The 32-byte-key numbers are the minimum over the runs. Workloads: 236k dictionary words, 885k clustered strings, 1M uniform and 1M sequential <code>uint64</code> (typed APIs; libart receives the identical big-endian bytes). Data: <a href="results-m5.csv">results-m5.csv</a>, <a href="results-x86.csv">results-x86.csv</a>, <a href="https://github.com/gofractally/libartpp/tree/main/docs/bench/2026-11-28">raw runs and the script that produced every number on this page</a> · engine: <a href="https://github.com/gofractally/libartpp/blob/main/bench/engine.hpp">bench/engine.hpp</a>. A <a href="https://github.com/gofractally/libartpp/blob/main/tools/perf_gate.py">regression gate</a> compares the working tree with a baseline commit on this same benchmark (interleaved runs, paired ratios); it is run by hand on a quiet machine, not in CI.
+    Methodology: measured 2026-11-28 on the release code (390e25c). M5: Apple M5 Max, macOS 26.3, Apple clang 17, <code>-O3</code>; the machine was in use (load averages 2.4–4.8 during the main suite; the three 32-byte-key runs started at 2.9, 44.2, 2.9). x86: AMD EPYC-Turin virtual machine (16 vCPUs), x86-64 Linux, clang++ 20, libstdc++ 15, <code>-O3</code>, pinned to one core; load average under 2.5. The main suite ran 7 times per machine: times are medians, ratios are medians of the per-run ratios. The 32-byte-key numbers are the minimum over the runs. Workloads: dictionary words (each machine's own <code>/usr/share/dict/words</code>: 236k words on the M5, 104k on the x86 server, so the dictionary rows compare the contestants on one machine and not the two machines with each other), 885k clustered strings, 1M uniform random and 1M sequential <code>uint64_t</code> (typed APIs; libart receives the identical big-endian bytes). Data: <a href="results-m5.csv">results-m5.csv</a>, <a href="results-x86.csv">results-x86.csv</a>, <a href="https://github.com/gofractally/libartpp/tree/main/docs/bench/2026-11-28">raw runs and the script that produced every number on this page</a> · engine: <a href="https://github.com/gofractally/libartpp/blob/main/bench/engine.hpp">bench/engine.hpp</a>. A <a href="https://github.com/gofractally/libartpp/blob/main/tools/perf_gate.py">regression gate</a> compares the working tree with a baseline commit on this same benchmark (interleaved runs, paired ratios); it is run by hand on a quiet machine, not in CI.
   </p>
 
 <!-- /generated:method -->
@@ -301,6 +302,102 @@ m.<span class="f">try_emplace</span>(<span class="s">"beta"</span>, 2);         
     (<code>docs/charts/buffer_*.svg</code>, <code>docs/charts/array_*.svg</code> and
     <code>docs/gen_buffer_charts.py</code> before the 0.1.0 release commit).
   </p>
+</section>
+
+<!-- ── file-backed ──────────────────────────────────────────────────────── -->
+<section id="filebacked">
+  <h2>In a file, against Boost.MultiIndex</h2>
+  <p class="sub">A map on a file-backed <code>line_pool</code> is stored in a file and reopened
+  without a rebuild. The usual C++ way to keep an ordered container in a mapped file is
+  <code>boost::multi_index_container</code> in a Boost.Interprocess managed mapped file, so
+  that is the comparison. Boost.MultiIndex offers what artpp does not: several indexes over
+  one element, elements of any offset-pointer-aware type, MSVC. artpp validates and stamps
+  its store and refuses one it cannot trust; Boost uses the segment as it finds it. The
+  <a href="https://github.com/gofractally/libartpp#file-backed-against-boostmultiindex-in-a-mapped-file">README</a>
+  has the full comparison.</p>
+
+  <!-- generated:filebacked (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+  <p class="method">
+    <code>artpp_bench_filebacked</code> (<code>bench/bench_filebacked.cpp</code>) stores the four workloads of the main suite, the same keys in the same order, in a file with each contestant, each in its own new directory: 3 runs per machine, one process at a time (load averages before the runs: 1.18, 2.88, 2.19 on the M5, 1.26, 1.68, 1.76 on the x86-64 server); times are the median of the runs and "artpp faster" is the median of the per-run ratios, below 1 meaning slower. The stores were on local disks (APFS on the M5, ext4 on the x86-64 server). The page cache was warm throughout: the benchmark reopens a store moments after writing it, so the reopen figures measure mapping and validation, not reading from disk.
+  </p>
+  <table>
+    <tr><th>op</th><th>workload</th><th>M5 artpp ns</th><th>M5 Boost.MultiIndex ns</th><th>M5 artpp faster</th><th>x86 artpp ns</th><th>x86 Boost.MultiIndex ns</th><th>x86 artpp faster</th></tr>
+    <tr><td>insert</td><td>dictionary words</td><td>95.1</td><td>206</td><td>2.16×</td><td>124</td><td>418</td><td>3.35×</td></tr>
+    <tr><td></td><td>clustered strings</td><td>174</td><td>524</td><td>3.08×</td><td>405</td><td>978</td><td>2.41×</td></tr>
+    <tr><td></td><td>uniform <code>u64</code></td><td>50.0</td><td>465</td><td>9.32×</td><td>98.6</td><td>636</td><td>6.05×</td></tr>
+    <tr><td></td><td>sequential <code>u64</code></td><td>10.8</td><td>238</td><td>22.03×</td><td>24.1</td><td>356</td><td>14.93×</td></tr>
+    <tr><td>hit</td><td>dictionary words</td><td>111</td><td>287</td><td>2.63×</td><td>87.3</td><td>230</td><td>2.63×</td></tr>
+    <tr><td></td><td>clustered strings</td><td>124</td><td>534</td><td>4.28×</td><td>322</td><td>917</td><td>2.86×</td></tr>
+    <tr><td></td><td>uniform <code>u64</code></td><td>41.0</td><td>476</td><td>12.18×</td><td>119</td><td>595</td><td>4.98×</td></tr>
+    <tr><td></td><td>sequential <code>u64</code></td><td>23.3</td><td>408</td><td>16.99×</td><td>27.8</td><td>892</td><td>31.63×</td></tr>
+    <tr><td>miss</td><td>dictionary words</td><td>39.5</td><td>93.4</td><td>2.36×</td><td>35.4</td><td>91.9</td><td>2.60×</td></tr>
+    <tr><td></td><td>clustered strings</td><td>96.2</td><td>457</td><td>4.75×</td><td>201</td><td>571</td><td>2.84×</td></tr>
+    <tr><td></td><td>uniform <code>u64</code></td><td>16.1</td><td>467</td><td>29.20×</td><td>28.1</td><td>549</td><td>19.62×</td></tr>
+    <tr><td></td><td>sequential <code>u64</code></td><td>5.3</td><td>73.2</td><td>13.77×</td><td>8.7</td><td>115</td><td>13.24×</td></tr>
+    <tr><td><code>lower_bound</code></td><td>dictionary words</td><td>82.5</td><td>84.8</td><td>1.03×</td><td>81.5</td><td>106</td><td>1.30×</td></tr>
+    <tr><td></td><td>clustered strings</td><td>194</td><td>444</td><td>2.30×</td><td>372</td><td>554</td><td>1.48×</td></tr>
+    <tr><td></td><td>uniform <code>u64</code></td><td>99.0</td><td>488</td><td>4.92×</td><td>196</td><td>554</td><td>3.02×</td></tr>
+    <tr><td></td><td>sequential <code>u64</code></td><td>16.6</td><td>72.8</td><td>4.38×</td><td>22.3</td><td>114</td><td>5.14×</td></tr>
+    <tr><td>scan</td><td>dictionary words</td><td>8.3</td><td>9.8</td><td>1.15×</td><td>8.3</td><td>9.3</td><td>1.11×</td></tr>
+    <tr><td></td><td>clustered strings</td><td>18.0</td><td>100</td><td>5.74×</td><td>38.9</td><td>162</td><td>4.17×</td></tr>
+    <tr><td></td><td>uniform <code>u64</code></td><td>15.4</td><td>88.2</td><td>6.14×</td><td>56.0</td><td>140</td><td>2.49×</td></tr>
+    <tr><td></td><td>sequential <code>u64</code></td><td>1.6</td><td>8.0</td><td>4.81×</td><td>2.3</td><td>8.2</td><td>3.50×</td></tr>
+    <tr><td>erase (after reopen)</td><td>dictionary words</td><td>199</td><td>554</td><td>2.70×</td><td>160</td><td>598</td><td>3.75×</td></tr>
+    <tr><td></td><td>clustered strings</td><td>275</td><td>1182</td><td>4.29×</td><td>600</td><td>1726</td><td>2.88×</td></tr>
+    <tr><td></td><td>uniform <code>u64</code></td><td>123</td><td>932</td><td>7.55×</td><td>326</td><td>1410</td><td>4.32×</td></tr>
+    <tr><td></td><td>sequential <code>u64</code></td><td>63.6</td><td>781</td><td>12.28×</td><td>113</td><td>1559</td><td>13.74×</td></tr>
+    <tr><td>hit after reopen, first pass</td><td>dictionary words</td><td>121</td><td>300</td><td>2.53×</td><td>95.3</td><td>237</td><td>2.48×</td></tr>
+    <tr><td></td><td>clustered strings</td><td>131</td><td>593</td><td>4.52×</td><td>349</td><td>893</td><td>2.72×</td></tr>
+    <tr><td></td><td>uniform <code>u64</code></td><td>44.6</td><td>499</td><td>11.53×</td><td>124</td><td>657</td><td>5.65×</td></tr>
+    <tr><td></td><td>sequential <code>u64</code></td><td>32.3</td><td>427</td><td>13.22×</td><td>33.0</td><td>900</td><td>27.30×</td></tr>
+    <tr><td>hit after reopen</td><td>dictionary words</td><td>107</td><td>265</td><td>2.48×</td><td>87.3</td><td>230</td><td>2.61×</td></tr>
+    <tr><td></td><td>clustered strings</td><td>122</td><td>575</td><td>4.73×</td><td>317</td><td>914</td><td>2.88×</td></tr>
+    <tr><td></td><td>uniform <code>u64</code></td><td>40.4</td><td>500</td><td>12.74×</td><td>111</td><td>617</td><td>5.83×</td></tr>
+    <tr><td></td><td>sequential <code>u64</code></td><td>21.3</td><td>417</td><td>19.44×</td><td>27.8</td><td>873</td><td>30.97×</td></tr>
+  </table>
+  <p class="method">
+    Durability and reopening (a range in parentheses is the minimum and maximum over the runs). artpp's <code>checkpoint()</code> records the tree and forces nothing to disk; Boost's <code>flush()</code> is an asynchronous <code>msync</code>; "to disk" adds a synchronous <code>msync</code> for both; reopen is the time from opening the store to the first lookup's result.
+  </p>
+  <table>
+    <tr><th>workload</th><th>machine</th><th>artpp <code>checkpoint()</code> µs</th><th>Boost <code>flush()</code> µs</th><th>artpp to disk ms</th><th>Boost to disk ms</th><th>artpp close µs</th><th>Boost close µs</th><th>artpp reopen µs</th><th>Boost reopen µs</th></tr>
+    <tr><td>dictionary words</td><td>M5</td><td>0.9 (0.8–1.2)</td><td>1411 (1345–4678)</td><td>3.11 (3.09–3.23)</td><td>1.46 (1.39–4.73)</td><td>250 (239–278)</td><td>108 (105–152)</td><td>130 (113–156)</td><td>49 (38–52)</td></tr>
+    <tr><td></td><td>x86</td><td>1.6 (1.6–1.6)</td><td>2.5 (2.1–2.9)</td><td>4.77 (3.52–5.22)</td><td>3.31 (3.16–3.96)</td><td>446 (114–493)</td><td>115 (100–528)</td><td>39 (36–48)</td><td>30 (27–33)</td></tr>
+    <tr><td>clustered strings</td><td>M5</td><td>1.1 (0.8–1.2)</td><td>4489 (4462–6087)</td><td>8.46 (7.71–10.78)</td><td>4.66 (4.64–6.20)</td><td>390 (390–488)</td><td>346 (294–375)</td><td>146 (146–147)</td><td>59 (58–62)</td></tr>
+    <tr><td></td><td>x86</td><td>1.9 (1.8–2.1)</td><td>4.1 (3.2–4.2)</td><td>19.76 (16.27–21.80)</td><td>19.35 (18.89–19.53)</td><td>2843 (700–3569)</td><td>914 (500–961)</td><td>78 (70–94)</td><td>35 (35–51)</td></tr>
+    <tr><td>uniform <code>u64</code></td><td>M5</td><td>0.9 (0.9–1.0)</td><td>3826 (3747–3892)</td><td>9.81 (9.77–9.89)</td><td>4.00 (3.97–4.03)</td><td>684 (640–733)</td><td>343 (312–400)</td><td>143 (119–158)</td><td>66 (65–66)</td></tr>
+    <tr><td></td><td>x86</td><td>2.5 (2.2–3.0)</td><td>4.3 (4.0–5.0)</td><td>22.43 (19.03–25.38)</td><td>17.54 (14.17–18.76)</td><td>4295 (838–4335)</td><td>966 (904–1022)</td><td>75 (62–82)</td><td>61 (50–64)</td></tr>
+    <tr><td>sequential <code>u64</code></td><td>M5</td><td>0.9 (0.8–1.2)</td><td>3851 (3704–4160)</td><td>4.03 (3.88–4.65)</td><td>4.04 (3.81–4.48)</td><td>374 (352–488)</td><td>361 (236–473)</td><td>132 (130–141)</td><td>53 (48–64)</td></tr>
+    <tr><td></td><td>x86</td><td>2.4 (2.3–2.5)</td><td>4.6 (3.9–4.7)</td><td>12.42 (9.39–12.53)</td><td>18.26 (17.40–18.54)</td><td>1609 (294–1743)</td><td>886 (851–912)</td><td>58 (50–76)</td><td>43 (39–53)</td></tr>
+  </table>
+  <p class="method">
+    Space: bytes allocated per key, and the size on disk.
+  </p>
+  <table>
+    <tr><th>workload</th><th>machine</th><th>keys</th><th>artpp used B/key</th><th>Boost used B/key</th><th>artpp files MiB</th><th>artpp on disk MiB</th><th>Boost on disk MiB</th></tr>
+    <tr><td>dictionary words</td><td>M5</td><td>235,976</td><td>84.8</td><td>80.0</td><td>20.1</td><td>20.1</td><td>18.0</td></tr>
+    <tr><td></td><td>x86</td><td>104,334</td><td>84.9</td><td>80.0</td><td>12.1</td><td>8.4</td><td>8.0</td></tr>
+    <tr><td>clustered strings</td><td>M5</td><td>884,615</td><td>66.4</td><td>80.0</td><td>56.1</td><td>56.1</td><td>67.5</td></tr>
+    <tr><td></td><td>x86</td><td>884,615</td><td>66.4</td><td>80.0</td><td>56.1</td><td>55.9</td><td>68.0</td></tr>
+    <tr><td>uniform <code>u64</code></td><td>M5</td><td>1,000,000</td><td>67.0</td><td>56.0</td><td>68.1</td><td>68.1</td><td>53.4</td></tr>
+    <tr><td></td><td>x86</td><td>1,000,000</td><td>66.9</td><td>64.0</td><td>68.1</td><td>63.7</td><td>62.0</td></tr>
+    <tr><td>sequential <code>u64</code></td><td>M5</td><td>1,000,000</td><td>26.2</td><td>56.0</td><td>28.1</td><td>28.1</td><td>53.4</td></tr>
+    <tr><td></td><td>x86</td><td>1,000,000</td><td>26.2</td><td>64.0</td><td>28.1</td><td>24.9</td><td>62.0</td></tr>
+  </table>
+  <p class="method">
+    Where artpp is behind Boost.MultiIndex:
+  </p>
+  <ul class="method">
+    <li>bytes used per key, artpp larger: M5 dictionary words (84.8 against 80.0 B/key), M5 uniform <code>u64</code> (67.0 against 56.0 B/key), x86 dictionary words (84.9 against 80.0 B/key), x86 uniform <code>u64</code> (66.9 against 64.0 B/key).</li>
+    <li>time to disk, artpp longer: M5 dictionary words, M5 clustered strings, M5 uniform <code>u64</code>, x86 dictionary words, x86 clustered strings, x86 uniform <code>u64</code>.</li>
+    <li>close, artpp longer: M5 dictionary words, M5 clustered strings, M5 uniform <code>u64</code>, M5 sequential <code>u64</code>, x86 dictionary words, x86 clustered strings, x86 uniform <code>u64</code>, x86 sequential <code>u64</code>.</li>
+    <li>reopen to first lookup, artpp longer: M5 dictionary words, M5 clustered strings, M5 uniform <code>u64</code>, M5 sequential <code>u64</code>, x86 dictionary words, x86 clustered strings, x86 uniform <code>u64</code>, x86 sequential <code>u64</code>.</li>
+  </ul>
+  <p class="method">
+    In short: against <code>boost::multi_index_container</code> with one ordered index in a Boost.Interprocess mapped file, on the four workloads of the main suite, lookups are 2.63–16.99× faster on the M5 and 2.63–31.63× on the x86-64 server, inserts 2.16–22.03× and 2.41–14.93×, <code>lower_bound</code> 1.03–4.92× and 1.30–5.14×. Boost reopens a store sooner (49–66 µs to the first lookup against artpp's 130–146 µs on the M5; 30–61 µs against 39–78 µs on the x86-64 server), closes it sooner, and needs fewer bytes per key on dictionary words and uniform integers (84.79–84.90 against 80.00–80.01 B/key; 66.88–66.97 against 56.00–64.00 B/key), where artpp needs fewer on clustered strings and sequential integers (66.37–66.39 against 80.00 B/key; 26.17 against 56.00–64.00 B/key). Boost.MultiIndex holds several indexes over one element, which artpp does not.
+  </p>
+
+<!-- /generated:filebacked -->
 </section>
 
 <!-- ── compared ─────────────────────────────────────────────────────────── -->

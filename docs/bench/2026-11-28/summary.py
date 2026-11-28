@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from benchdata import (BTREE, BUCKETS, BUF_COLS, BUF_POOL, BUF_STD, HERE, LIBART, MACHINE_LONG,  # noqa: E402
                        MACHINE_NAME, MACHINES, OPS, POOL, SET_NAME, SET_WORKLOADS, SETS, STD,
                        STDMAP, UNODB, WORKLOAD_NAME, WORKLOADS, Buffer, Main, Ordered,
-                       load_average_note)
+                       load_average_note, FB_ARTPP, FB_BIPMAP, FB_BMI, FB_MEMORY, FB_OPS, FileBacked)
 
 ROOT = HERE.parents[2]
 DOCS = ROOT / "docs"
@@ -42,6 +42,7 @@ REPO = "https://github.com/gofractally/libartpp"
 M = {m: Main(m) for m in MACHINES}
 B = {m: Buffer(m) for m in MACHINES}
 S = {m: Ordered(m) for m in MACHINES}
+F = {m: FileBacked(m) for m in MACHINES}
 ALLOC = {POOL: "`line_pool`", STD: "`std::allocator`", BUCKETS: "`line_pool`, `mode::buckets`"}
 BASE_NAME = {LIBART: "libart", BTREE: "`absl::btree_map`", STDMAP: "`std::map`"}
 OP_LONG = {"insert": "Inserts", "hit": "Lookups (hit)", "miss": "Misses",
@@ -148,6 +149,23 @@ def runs_phrase(kind: str) -> str:
     return f"{n['m5']} on the M5, {n['x86']} on the x86 server"
 
 
+def count_k(n: int) -> str:
+    return f"{n / 1e6:.0f}M" if n >= 1_000_000 else f"{n / 1e3:.0f}k"
+
+
+def workloads_sentence() -> str:
+    n = {m: {w: M[m].n[(POOL, w, "hit")] for w in WORKLOADS} for m in MACHINES}
+    for w in ("clustered", "uniform", "sequential"):
+        assert n["m5"][w] == n["x86"][w]
+    assert n["m5"]["dict"] != n["x86"]["dict"]
+    return (f"Workloads: dictionary words (each machine's own `/usr/share/dict/words`: "
+            f"{count_k(n['m5']['dict'])} words on the M5, {count_k(n['x86']['dict'])} on the x86 "
+            f"server, so the dictionary rows compare the contestants on one machine and not the "
+            f"two machines with each other), {count_k(n['m5']['clustered'])} clustered strings, "
+            f"{count_k(n['m5']['uniform'])} uniform random and {count_k(n['m5']['sequential'])} "
+            f"sequential `uint64_t`")
+
+
 # ── assertions behind the qualitative words ─────────────────────────────────────────────
 def check_wording() -> None:
     # "on the M5 ... faster on all four workloads with both allocators"
@@ -232,7 +250,7 @@ def compare_maps_sentence() -> str:
             f"(below 1 is slower: uniform random integers with `std::allocator`)")
 
 
-def three_points(link_compare: str, link_perf: str) -> str:
+def three_points(link_compare: str, link_perf: str, fb_where: str = "under [File-backed](#file-backed-against-boostmultiindex-in-a-mapped-file)") -> str:
     assert slower(M["x86"].ratio(BTREE, STD, "uniform", "hit"))
     assert sum(slower(r) for r in ratios("x86", BTREE, "hit")) == 1
     return f"""\
@@ -252,6 +270,9 @@ def three_points(link_compare: str, link_perf: str) -> str:
   and any type with a `key_codec`, and stores any move-constructible C++
   value ([details]({link_compare})). There is no current measurement
   against art_map, so no speed claim is made against it.
+- **It can live in a file.** With the bundled `line_pool` the map is stored in
+  a file and reopened without a rebuild. Measured {fb_where}:
+  {fb_point()}.
 
 {compare_maps_sentence()}.
 {losses_sentence()}. The tables under [Performance]({link_perf}) show every
@@ -288,8 +309,7 @@ The raw output of every run is in [docs/bench/{DATE}](docs/bench/{DATE}); the
 medians are [docs/results-m5.csv](docs/results-m5.csv) and
 [docs/results-x86.csv](docs/results-x86.csv); `python3 {SELF}`
 regenerates those files, the charts on the website and every table and figure
-in this section from the raw output. Workloads: 236k dictionary words, 885k
-clustered strings, 1M uniform random and 1M sequential `uint64_t`."""
+in this section from the raw output. {workloads_sentence()}."""
 
 
 def hit_table(spread: bool = True, stdmap: bool = True) -> tuple[list[str], list[list[str]]]:
@@ -353,8 +373,9 @@ def readme_ops() -> str:
     out = ["""\
 The other operations, per machine. `ns` is artpp's time per operation (per
 element for scans); the ratio columns say how many times faster artpp is.
-libart has no `lower_bound`. Scans are full in-order traversals through the
-iterator; erase removes every other key."""]
+libart has no `lower_bound`. Scans are full in-order traversals (artpp through
+`for_each_value`, libart through `art_iter`, the other two through their
+iterators); erase removes every other key."""]
     for m in MACHINES:
         out += ["", f"**{MACHINE_NAME[m]}**", "", md_table(*ops_table(m))]
     out += ["", "Where artpp is slower (every cell below 1 in the two tables):", ""]
@@ -557,6 +578,298 @@ unodb was run single-threaded as `unodb::db`; its concurrent tree was not
 measured."""
 
 
+# ── file-backed: artpp::map on a file-backed line_pool against Boost in a mapped file ────
+FB_OP_NAME = {"insert": "insert", "hit": "hit", "miss": "miss", "lbound": "`lower_bound`",
+              "scan": "scan", "erase": "erase (after reopen)",
+              "rehit_first": "hit after reopen, first pass", "rehit": "hit after reopen"}
+TAG = {"m5": "M5", "x86": "x86"}
+
+
+def fb_x(m: str, w: str, metric: str, base: str = FB_BMI, c: str = FB_ARTPP) -> float:
+    return F[m].ratio(base, c, w, metric)
+
+
+def fb_ops_table() -> tuple[list[str], list[list[str]]]:
+    head = ["op", "workload"]
+    for m in MACHINES:
+        head += [f"{TAG[m]} artpp ns", f"{TAG[m]} Boost.MultiIndex ns", f"{TAG[m]} artpp faster"]
+    rows = []
+    for o in FB_OPS:
+        for w in WORKLOADS:
+            r = [FB_OP_NAME[o] if w == WORKLOADS[0] else "", WORKLOAD_NAME[w]]
+            for m in MACHINES:
+                r += [f_ns(F[m].med(FB_ARTPP, w, o)), f_ns(F[m].med(FB_BMI, w, o)), f_x(fb_x(m, w, o))]
+            rows.append(r)
+    return head, rows
+
+
+def us(v: float) -> str:
+    return f"{v:.1f}" if v < 10 else f"{v:.0f}"
+
+
+def us_cell(m: str, c: str, w: str, metric: str) -> str:
+    lo, hi = F[m].span(c, w, metric)
+    return f"{us(F[m].med(c, w, metric))} ({us(lo)}–{us(hi)})"
+
+
+def ms_cell(values: list[float]) -> str:
+    from statistics import median
+    return f"{median(values) / 1e3:.2f} ({min(values) / 1e3:.2f}–{max(values) / 1e3:.2f})"
+
+
+def fb_persist_table() -> tuple[list[str], list[list[str]]]:
+    head = ["workload", "machine", "artpp `checkpoint()` µs", "Boost `flush()` µs",
+            "artpp to disk ms", "Boost to disk ms", "artpp close µs", "Boost close µs",
+            "artpp reopen µs", "Boost reopen µs"]
+    rows = []
+    for w in WORKLOADS:
+        for m in MACHINES:
+            rows.append([WORKLOAD_NAME[w] if m == "m5" else "", TAG[m],
+                         us_cell(m, FB_ARTPP, w, "checkpoint"), us_cell(m, FB_BMI, w, "checkpoint"),
+                         ms_cell(F[m].to_disk(FB_ARTPP, w)), ms_cell(F[m].to_disk(FB_BMI, w)),
+                         us_cell(m, FB_ARTPP, w, "close"), us_cell(m, FB_BMI, w, "close"),
+                         us_cell(m, FB_ARTPP, w, "reopen_first_lookup"),
+                         us_cell(m, FB_BMI, w, "reopen_first_lookup")])
+    return head, rows
+
+
+def fb_bytes(m: str, c: str, w: str) -> float:
+    return F[m].const(c, w, "used_bytes") / F[m].n[w]
+
+
+def mb(v: float) -> str:
+    return f"{v / 2**20:.1f}"
+
+
+def fb_space_table() -> tuple[list[str], list[list[str]]]:
+    head = ["workload", "machine", "keys", "artpp used B/key", "Boost used B/key",
+            "artpp files MiB", "artpp on disk MiB", "Boost on disk MiB"]
+    rows = []
+    for w in WORKLOADS:
+        for m in MACHINES:
+            rows.append([WORKLOAD_NAME[w] if m == "m5" else "", TAG[m], f"{F[m].n[w]:,}",
+                         f"{fb_bytes(m, FB_ARTPP, w):.1f}", f"{fb_bytes(m, FB_BMI, w):.1f}",
+                         mb(F[m].med(FB_ARTPP, w, "file_bytes")), mb(F[m].med(FB_ARTPP, w, "disk_bytes")),
+                         mb(F[m].med(FB_BMI, w, "disk_bytes"))])
+    return head, rows
+
+
+def fb_reference_table() -> tuple[list[str], list[list[str]]]:
+    cs = (FB_ARTPP, FB_MEMORY, FB_BMI, FB_BIPMAP)
+    label = {FB_ARTPP: "artpp, file", FB_MEMORY: "artpp, memory", FB_BMI: "Boost.MultiIndex, file",
+             FB_BIPMAP: "`boost::interprocess::map`, file"}
+    head = ["workload", "machine"] + [f"{o} ns: {label[c]}" for o in ("hit", "insert") for c in cs]
+    rows = []
+    for w in WORKLOADS:
+        for m in MACHINES:
+            rows.append([WORKLOAD_NAME[w] if m == "m5" else "", TAG[m]]
+                        + [f_ns(F[m].med(c, w, o)) for o in ("hit", "insert") for c in cs])
+    return head, rows
+
+
+def fb_range(m: str, metric: str) -> str:
+    return f_range([fb_x(m, w, metric) for w in WORKLOADS])
+
+
+def fb_losses() -> list[str]:
+    """Every cell of the three tables where artpp is behind Boost.MultiIndex."""
+    from statistics import median
+    out = []
+    for o in FB_OPS:
+        cells = [f"{TAG[m]} {WORKLOAD_NAME[w]} ({f_x(fb_x(m, w, o))})"
+                 for m in MACHINES for w in WORKLOADS if slower(fb_x(m, w, o))]
+        if cells:
+            out.append(f"- {FB_OP_NAME[o]}: " + ", ".join(cells) + ".")
+    bigger = [f"{TAG[m]} {WORKLOAD_NAME[w]} ({fb_bytes(m, FB_ARTPP, w):.1f} against "
+              f"{fb_bytes(m, FB_BMI, w):.1f} B/key)"
+              for m in MACHINES for w in WORKLOADS if fb_bytes(m, FB_ARTPP, w) > fb_bytes(m, FB_BMI, w)]
+    if bigger:
+        out.append("- bytes used per key, artpp larger: " + ", ".join(bigger) + ".")
+    slow_disk = [f"{TAG[m]} {WORKLOAD_NAME[w]}" for m in MACHINES for w in WORKLOADS
+                 if median(F[m].to_disk(FB_ARTPP, w)) > median(F[m].to_disk(FB_BMI, w))]
+    if slow_disk:
+        out.append("- time to disk, artpp longer: " + ", ".join(slow_disk) + ".")
+    slow_close = [f"{TAG[m]} {WORKLOAD_NAME[w]}" for m in MACHINES for w in WORKLOADS
+                  if F[m].med(FB_ARTPP, w, "close") > F[m].med(FB_BMI, w, "close")]
+    if slow_close:
+        out.append("- close, artpp longer: " + ", ".join(slow_close) + ".")
+    slow_open = [f"{TAG[m]} {WORKLOAD_NAME[w]}" for m in MACHINES for w in WORKLOADS
+                 if F[m].med(FB_ARTPP, w, "reopen_first_lookup") > F[m].med(FB_BMI, w, "reopen_first_lookup")]
+    if slow_open:
+        out.append("- reopen to first lookup, artpp longer: " + ", ".join(slow_open) + ".")
+    return out
+
+
+def fb_reopen_range(m: str, c: str) -> str:
+    v = [F[m].med(c, w, "reopen_first_lookup") for w in WORKLOADS]
+    return f"{us(min(v))}–{us(max(v))} µs"
+
+
+def fb_cost_range(metric: str) -> str:
+    """artpp in a file relative to artpp in memory (above 1: the file-backed map is faster)."""
+    return f_range([F[m].ratio(FB_MEMORY, FB_ARTPP, w, metric) for m in MACHINES for w in WORKLOADS])
+
+
+def fb_bytes_pair(w: str) -> str:
+    """artpp against Boost bytes per key on one workload, over both machines."""
+    a = f_range([fb_bytes(m, FB_ARTPP, w) for m in MACHINES], "")
+    b = f_range([fb_bytes(m, FB_BMI, w) for m in MACHINES], "")
+    return f"{a} against {b} B/key"
+
+
+def fb_point() -> str:
+    """The sentence for the intro bullets, the release notes and the website."""
+    for m in MACHINES:  # "faster on every workload" for these four operations
+        for o in ("hit", "insert", "miss", "erase"):
+            assert not any(slower(fb_x(m, w, o)) for w in WORKLOADS), (m, o)
+        for w in ("dict", "uniform"):  # "needs fewer bytes per key on ..."
+            assert fb_bytes(m, FB_BMI, w) < fb_bytes(m, FB_ARTPP, w)
+        for w in ("clustered", "sequential"):
+            assert fb_bytes(m, FB_BMI, w) > fb_bytes(m, FB_ARTPP, w)
+        for w in WORKLOADS:  # "closes it sooner"
+            assert F[m].med(FB_ARTPP, w, "close") > F[m].med(FB_BMI, w, "close")
+        for w in WORKLOADS:  # "Boost reopens faster"
+            assert F[m].med(FB_ARTPP, w, "reopen_first_lookup") > F[m].med(FB_BMI, w, "reopen_first_lookup")
+    return (f"against `boost::multi_index_container` with one ordered index in a "
+            f"Boost.Interprocess mapped file, on the four workloads of the main suite, lookups "
+            f"are {fb_range('m5', 'hit')} faster on the M5 and {fb_range('x86', 'hit')} on the "
+            f"x86-64 server, inserts {fb_range('m5', 'insert')} and {fb_range('x86', 'insert')}, "
+            f"`lower_bound` {fb_range('m5', 'lbound')} and {fb_range('x86', 'lbound')}. "
+            f"Boost reopens a store sooner ({fb_reopen_range('m5', FB_BMI)} to the first lookup "
+            f"against artpp's {fb_reopen_range('m5', FB_ARTPP)} on the M5; "
+            f"{fb_reopen_range('x86', FB_BMI)} against {fb_reopen_range('x86', FB_ARTPP)} on "
+            f"the x86-64 server), closes it sooner, and needs fewer bytes per key on dictionary "
+            f"words and uniform integers ({fb_bytes_pair('dict')}; {fb_bytes_pair('uniform')}), "
+            f"where artpp needs fewer on clustered strings and sequential integers "
+            f"({fb_bytes_pair('clustered')}; {fb_bytes_pair('sequential')}). Boost.MultiIndex holds several indexes over one element, "
+            f"which artpp does not")
+
+
+def fb_method() -> str:
+    assert len(F["m5"].files) == len(F["x86"].files)
+    assert F["m5"].sso == F["x86"].sso
+    return f"""\
+`artpp_bench_filebacked` (`bench/bench_filebacked.cpp`) stores the four
+workloads of the main suite, the same keys in the same order, in a file with
+each contestant, each in its own new directory:
+
+- **artpp**: `artpp::map<Key, uint64_t>` on a file-backed `line_pool`, with the
+  documented lifecycle (open, `attach`, `checkpoint()`).
+- **Boost.MultiIndex**: `boost::multi_index_container` with one `ordered_unique`
+  index, allocated with `boost::interprocess::allocator` in a managed mapped
+  file, so elements and index nodes are in the file and linked by `offset_ptr`.
+  Boost {F['m5'].boost} on the M5 (Homebrew), {F['x86'].boost} on the x86-64 server.
+  The segment is configured without Boost's inter-process mutex
+  (`null_mutex_family`), since nothing shares it and artpp takes no lock
+  either. String keys are `boost::interprocess::basic_string`, compared
+  against a `std::string_view` without constructing a string; keys of up to
+  {F['m5'].sso} bytes sit in the string's internal buffer, which is all but
+  {F['m5'].long_keys['dict']} (M5) and {F['x86'].long_keys['dict']} (x86) of the dictionary words and every
+  clustered key, so Boost makes one allocation per element. The file is
+  created at 1 GiB and is sparse (a managed mapped file cannot grow while it is
+  mapped).
+
+{len(F['m5'].files)} runs per machine, one process at a time (load averages before the
+runs: {', '.join(f'{v:.2f}' for v in F['m5'].loads)} on the M5, {', '.join(f'{v:.2f}' for v in F['x86'].loads)} on the x86-64 server);
+times are the median of the runs and "artpp faster" is the median of the
+per-run ratios, below 1 meaning slower. The stores were on local disks (APFS
+on the M5, ext4 on the x86-64 server). The page cache was warm throughout: the
+benchmark reopens a store moments after writing it, so the reopen figures
+measure mapping and validation, not reading from disk."""
+
+
+def readme_filebacked() -> str:
+    ops = fb_ops_table()
+    return f"""\
+{fb_method()}
+
+{md_table(*ops)}
+
+"hit after reopen": the store is closed, reopened in the same process with a
+new `line_pool` or a new managed-file object, every key is read back and
+checked against its value (all runs passed for both), and the lookup loop runs
+again; "first pass" is its first run over the reopened mapping. The erase row
+runs on the reopened store, so it is not comparable with the erase row of the
+main suite.
+
+Making the data durable, and reopening it. A range in parentheses is the
+minimum and maximum over the runs of a one-shot figure:
+
+{md_table(*fb_persist_table())}
+
+- **artpp `checkpoint()`** (the default, `sync_level::none`) records the tree
+  in the store's headers through the mapping and forces nothing to disk: the
+  store survives the process, not a crash of the machine.
+- **Boost `flush()`** is `msync(MS_ASYNC)` (`mapped_region::flush` with its
+  default `async = true`): it asks the system to write the mapping back and
+  does not wait for it.
+- **To disk** is that step plus a synchronous write of the mapping:
+  `checkpoint(sync_level::flush)` for artpp, which is `msync(MS_SYNC)` of the
+  data and then of the headers; for Boost an `msync(MS_SYNC)` of the whole
+  mapping, issued by the benchmark, because the managed file exposes only the
+  asynchronous form. Neither is crash consistency.
+- **Close** unmaps the store and closes its files (`line_pool::close()` after
+  destroying the map; the managed file's destructor).
+- **Reopen** is the time from opening the store to the result of the first
+  lookup: for artpp the `line_pool` constructor (which validates the store)
+  and `attach`; for Boost the managed-file constructor and `find` of the
+  container by name.
+
+Space. "Used" is what the contestant has allocated (for artpp the node lines
+and terminal units handed out plus the two headers; for Boost the segment size
+minus `get_free_memory()`), per key. artpp's two files grow in 4 MB steps;
+Boost's 1 GiB file is sparse, so its size on disk is what counts:
+
+{md_table(*fb_space_table())}
+
+For reference, the same artpp map on an anonymous `line_pool` and
+`boost::interprocess::map` (the red-black tree map of Boost.Interprocess) in
+the same kind of segment. Relative to the map in memory, the file-backed artpp
+map looks up at {fb_cost_range('hit')} the speed and inserts at {fb_cost_range('insert')}:
+
+{md_table(*fb_reference_table())}
+
+Where artpp is behind Boost.MultiIndex (every such cell of the tables above):
+
+{chr(10).join(fb_losses())}
+
+In short: {fb_point()}."""
+
+
+def site_filebacked() -> str:
+    return "\n".join([
+        para(" ".join(fb_method().split("\n\n")[0].split()) + " " + fb_method().split("\n\n")[-1]),
+        html_table(*fb_ops_table()),
+        para("Durability and reopening (a range in parentheses is the minimum and maximum over "
+             "the runs). artpp's `checkpoint()` records the tree and forces nothing to disk; Boost's "
+             "`flush()` is an asynchronous `msync`; \"to disk\" adds a synchronous `msync` for "
+             "both; reopen is the time from opening the store to the first lookup's result."),
+        html_table(*fb_persist_table()),
+        para("Space: bytes allocated per key, and the size on disk."),
+        html_table(*fb_space_table()),
+        para("Where artpp is behind Boost.MultiIndex:"),
+        bullets_html(fb_losses()),
+        para(f"In short: {fb_point()}.")])
+
+
+def release_filebacked() -> str:
+    head = ["times faster than Boost.MultiIndex in a mapped file"] + [
+        f"{TAG[m]} {WORKLOAD_NAME[w]}" for m in MACHINES for w in WORKLOADS]
+    rows = [[FB_OP_NAME[o]] + [f_x(fb_x(m, w, o)) for m in MACHINES for w in WORKLOADS]
+            for o in ("insert", "hit", "miss", "lbound", "scan", "rehit", "erase")]
+    return f"""\
+File-backed: `artpp::map` on a file-backed `line_pool` against
+`boost::multi_index_container` (one ordered index) in a Boost.Interprocess
+mapped file, the four workloads of the main suite, median of {len(F['m5'].files)} runs
+(below 1 is slower):
+
+{md_table(head, rows)}
+
+In short: {fb_point()}. The README has
+the durability, reopen and space tables."""
+
+
+
 # ── website blocks ──────────────────────────────────────────────────────────────────────
 CHART_TITLE = {"hit": "Point lookup latency", "lbound": "lower_bound latency",
                "insert": "Insert latency", "scan": "Ordered scan, ns per element"}
@@ -685,7 +998,7 @@ def site_scan() -> str:
     d_scan = f_range([M[m].ratio(POOL, BUCKETS, "dict", "scan") for m in MACHINES])
     s_n, s_all = count_behind(BTREE, "scan")
     return site_op("scan", f"""
-        Full in-order traversals through the iterator. In the default mode artpp scans more
+        Full in-order traversals (artpp through `for_each_value`). In the default mode artpp scans more
         slowly than `absl::btree_map` in {s_n} of {s_all} cells. `mode::buckets` stores key
         tails in packed pages: on dictionary words it scans {d_scan} as fast as the default
         mode, and on clustered strings {c_scan} as fast as `absl::btree_map`; on sequential
@@ -722,9 +1035,9 @@ def site_method() -> str:
         {MACHINE_LONG['m5']}; the machine was in use (load averages {load_average_note()}).
         x86: {MACHINE_LONG['x86']}; load average under 2.5. The main suite ran
         {len(M['m5'].files)} times per machine: times are medians, ratios are medians of the
-        per-run ratios. The 32-byte-key numbers are the minimum over the runs. Workloads: 236k
-        dictionary words, 885k clustered strings, 1M uniform and 1M sequential `uint64`
-        (typed APIs; libart receives the identical big-endian bytes). Data:
+        per-run ratios. The 32-byte-key numbers are the minimum over the runs.
+        {workloads_sentence()} (typed APIs; libart receives the identical big-endian bytes).
+        Data:
         [results-m5.csv](results-m5.csv), [results-x86.csv](results-x86.csv),
         [raw runs and the script that produced every number on this page]({REPO}/tree/main/docs/bench/{DATE})
         · engine: [bench/engine.hpp]({REPO}/blob/main/bench/engine.hpp). A
@@ -743,7 +1056,8 @@ def site_compare() -> str:
 
 # ── release-note blocks ─────────────────────────────────────────────────────────────────
 def release_points() -> str:
-    return three_points(f"{REPO}#compared-with-other-radix-trees", f"{REPO}#performance")
+    return three_points(f"{REPO}#compared-with-other-radix-trees", f"{REPO}#performance",
+                        "on both machines")
 
 
 def release_tables() -> str:
@@ -772,14 +1086,16 @@ BLOCKS = {
     "README.md": {
         "intro": readme_intro, "method": method_text, "hit": readme_hit, "ops": readme_ops,
         "buckets": readme_buckets, "buffer": readme_buffer, "set": readme_set,
+        "filebacked": readme_filebacked,
         "compare-libart": readme_compare_libart, "compare-unodb": readme_compare_unodb,
     },
     "docs/index.html": {
         "meta": site_meta, "stats": site_stats, "hit": site_hit, "lbound": site_lbound,
         "insert": site_insert, "scan": site_scan, "buffer": site_buffer, "method": site_method,
-        "compare": site_compare,
+        "compare": site_compare, "filebacked": site_filebacked,
     },
-    "docs/RELEASE-0.1.0.md": {"points": release_points, "tables": release_tables},
+    "docs/RELEASE-0.1.0.md": {"points": release_points, "tables": release_tables,
+                              "filebacked": release_filebacked},
 }
 
 
@@ -880,7 +1196,7 @@ def main() -> int:
               "links and images exist")
         return 0
 
-    for name in ("method", "hit", "ops", "buckets", "buffer", "set"):
+    for name in ("method", "hit", "ops", "buckets", "buffer", "set", "filebacked"):
         print(f"\n===== README: {name} =====\n")
         print(BLOCKS["README.md"][name]())
     print(f"\nupdated: {', '.join(stale) if stale else 'nothing (already current)'}")

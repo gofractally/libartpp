@@ -32,6 +32,17 @@ public code and this release, most of it found by the pre-release audit (#1).
   a baseline commit using one harness, interleaved runs and paired ratios,
   with libart and `absl::btree_map` as the control. It is required before a
   change to `map.hpp` or `pool.hpp` (see Changed, and `CONTRIBUTING.md`).
+- **File-backed, against Boost.MultiIndex.** `bench/bench_filebacked.cpp`
+  (target `artpp_bench_filebacked`, built when the Boost headers are found)
+  stores the four workloads of the main suite in a file with `artpp::map` on a
+  file-backed `line_pool` and with `boost::multi_index_container` in a
+  Boost.Interprocess managed mapped file, and times the operations, the
+  durability step, close, reopen, and the lookups after the reopen, with the
+  bytes used per key. Measured on both machines; the README section
+  "File-backed, against Boost.MultiIndex in a mapped file" has the tables,
+  including where Boost is ahead (reopen, close, time to disk on most
+  workloads, bytes per key on two of four) and what Boost.MultiIndex offers
+  that artpp does not.
 - **Benchmarks on two machines.** The published numbers were measured again on
   the release code, on an Apple M5 Max and on an x86-64 Linux server (AMD
   EPYC-Turin), several runs each: the main suite, 32-byte keys including

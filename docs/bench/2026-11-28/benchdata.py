@@ -5,6 +5,8 @@ Raw files (one directory per machine, `m5/` and `x86/`):
   buffer-N.txt   artpp_bench_buffer: 32-byte keys, N=10M                   (3 runs M5, 2 x86)
   unodb-N.txt    bench_buffer_unodb: unodb on the same 32-byte workload    (same)
   ordered-N.txt  artpp_ordered_bench: artpp::set / absl::btree_set / std::set, 2M keys
+  filebacked-N.csv/.txt  artpp_bench_filebacked: contestant,workload,metric,n,value (3 runs)
+  log-filebacked.txt     the load averages before each of those runs
 
 Statistics, as published:
   main suite     absolute ns/op = median over the runs of a cell;
@@ -14,6 +16,9 @@ Statistics, as published:
                  of the median.
   buffer, unodb, ordered: the minimum over the runs of each figure (one M5 buffer
                  run started under a load average of 44, see m5/log.txt).
+  file-backed    like the main suite: median over the runs, ratios as the median of the
+                 per-run ratios; the one-shot figures (checkpoint, sync, reopen) are
+                 medians with the range over the runs.
 """
 from __future__ import annotations
 
@@ -194,3 +199,61 @@ def load_average_note() -> str:
             (main if m.group(1) == "main" else buf).append(float(m.group(2)))
     return (f"{min(main):.1f}–{max(main):.1f} during the main suite; the three 32-byte-key "
             f"runs started at {', '.join(f'{b:.1f}' for b in buf)}")
+
+
+FB_ARTPP = "artpp::map (file)"
+FB_BMI = "boost::multi_index (file)"
+FB_BIPMAP = "boost::interprocess::map (file)"
+FB_MEMORY = "artpp::map (memory)"
+FB_OPS = ("insert", "hit", "miss", "lbound", "scan", "erase", "rehit_first", "rehit")
+
+
+class FileBacked:
+    """artpp_bench_filebacked: every run of every (contestant, workload, metric)."""
+
+    def __init__(self, machine: str) -> None:
+        self.files = sorted((HERE / machine).glob("filebacked-*.csv"))
+        self.runs: list[dict[tuple[str, str, str], float]] = []
+        self.n: dict[str, int] = {}
+        for f in self.files:
+            run = {}
+            with f.open() as fh:
+                for r in csv.DictReader(fh):
+                    run[(r["contestant"], r["workload"], r["metric"])] = float(r["value"])
+                    if r["metric"] == "hit":
+                        self.n[r["workload"]] = int(r["n"])
+            self.runs.append(run)
+        for run in self.runs:
+            assert set(run) == set(self.runs[0]), f"{machine}: file-backed runs differ in their cells"
+            for (c, w, metric), v in run.items():  # every key read back after the reopen
+                assert metric != "verify_bad" or v == 0, f"{machine}: {c}/{w} failed verification"
+        text = (HERE / machine / "filebacked-1.txt").read_text()
+        self.boost = re.search(r"^boost (\S+)", text, re.M).group(1)
+        self.sso = int(re.search(r"internal buffer \((\d+)\)", text).group(1))
+        self.long_keys = {w: int(re.search(rf"^{w}: \d+ \w+, (\d+) longer", text, re.M).group(1))
+                          for w in ("dict", "clustered")}
+        self.loads = [float(m.group(1)) for m in re.finditer(
+            r"filebacked \d+ load\s+(\S+)", (HERE / machine / "log-filebacked.txt").read_text())]
+
+    def values(self, c: str, w: str, metric: str) -> list[float]:
+        return [run[(c, w, metric)] for run in self.runs]
+
+    def med(self, c: str, w: str, metric: str) -> float:
+        return median(self.values(c, w, metric))
+
+    def span(self, c: str, w: str, metric: str) -> tuple[float, float]:
+        v = self.values(c, w, metric)
+        return min(v), max(v)
+
+    def const(self, c: str, w: str, metric: str) -> float:
+        v = self.values(c, w, metric)
+        assert min(v) == max(v), f"{c}/{w}/{metric} differs between runs: {v}"
+        return v[0]
+
+    def ratio(self, base: str, c: str, w: str, metric: str) -> float:
+        """Median over the runs of base / c: how many times faster (or smaller) `c` is."""
+        return median(run[(base, w, metric)] / run[(c, w, metric)] for run in self.runs)
+
+    def to_disk(self, c: str, w: str) -> list[float]:
+        """Per run, microseconds until the data was written synchronously: light step + sync."""
+        return [run[(c, w, "checkpoint")] + run[(c, w, "sync")] for run in self.runs]

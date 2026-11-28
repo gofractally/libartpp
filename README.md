@@ -24,6 +24,9 @@
   and any type with a `key_codec`, and stores any move-constructible C++
   value ([details](#compared-with-other-radix-trees)). There is no current measurement
   against art_map, so no speed claim is made against it.
+- **It can live in a file.** With the bundled `line_pool` the map is stored in
+  a file and reopened without a rebuild. Measured under [File-backed](#file-backed-against-boostmultiindex-in-a-mapped-file):
+  against `boost::multi_index_container` with one ordered index in a Boost.Interprocess mapped file, on the four workloads of the main suite, lookups are 2.63–16.99× faster on the M5 and 2.63–31.63× on the x86-64 server, inserts 2.16–22.03× and 2.41–14.93×, `lower_bound` 1.03–4.92× and 1.30–5.14×. Boost reopens a store sooner (49–66 µs to the first lookup against artpp's 130–146 µs on the M5; 30–61 µs against 39–78 µs on the x86-64 server), closes it sooner, and needs fewer bytes per key on dictionary words and uniform integers (84.79–84.90 against 80.00–80.01 B/key; 66.88–66.97 against 56.00–64.00 B/key), where artpp needs fewer on clustered strings and sequential integers (66.37–66.39 against 80.00 B/key; 26.17 against 56.00–64.00 B/key). Boost.MultiIndex holds several indexes over one element, which artpp does not.
 
 Against the comparison-based maps, point lookups are 1.72–3.13× `absl::btree_map` and 2.15–6.83× `std::map` on the M5, and 0.87–3.47× and 1.79–8.05× on the x86-64 server (below 1 is slower: uniform random integers with `std::allocator`).
 Where artpp is slower: on the x86-64 server, lookups of uniform random integers (0.68–0.78× libart) and misses on clustered, uniform and sequential keys (0.49–0.87× libart); on both machines, inserts of dictionary words (0.51–0.87× libart), `lower_bound` and erase on uniform random integers (0.49–0.89× and 0.37–0.92× `absl::btree_map`), and ordered scans in the default mode, which are slower than `absl::btree_map`'s in 16 of 16 cells (0.05–0.69×). The tables under [Performance](#performance) show every
@@ -143,6 +146,7 @@ target_link_libraries(your_target PRIVATE artpp::artpp)
 |---|---|---|
 | `ARTPP_TESTS` | ON when top-level | The functional suite, run by `ctest` |
 | `ARTPP_BENCHMARKS` | OFF | The benchmark/compare suite: vendors upstream libart, uses `absl::btree_map` (installed or fetched) |
+| `ARTPP_BENCH_FILEBACKED` | OFF | `artpp_bench_filebacked` alone (also part of `ARTPP_BENCHMARKS`); needs the Boost headers, skipped without them |
 | `ARTPP_WITH_PSIO` | OFF | The [psio](https://github.com/gofractally/psio) key-format codec adapter and its test (needs C++23 and the Boost headers, as psio does) |
 | `ARTPP_FUZZER` | OFF | The coverage-guided libFuzzer target `artpp_fuzzer` ([Fuzzing](#fuzzing)) |
 | `ARTPP_PSIO_SOURCE_DIR` | — | Path to an existing psio checkout (skips the fetch) |
@@ -724,8 +728,7 @@ The raw output of every run is in [docs/bench/2026-11-28](docs/bench/2026-11-28)
 medians are [docs/results-m5.csv](docs/results-m5.csv) and
 [docs/results-x86.csv](docs/results-x86.csv); `python3 docs/bench/2026-11-28/summary.py`
 regenerates those files, the charts on the website and every table and figure
-in this section from the raw output. Workloads: 236k dictionary words, 885k
-clustered strings, 1M uniform random and 1M sequential `uint64_t`.
+in this section from the raw output. Workloads: dictionary words (each machine's own `/usr/share/dict/words`: 236k words on the M5, 104k on the x86 server, so the dictionary rows compare the contestants on one machine and not the two machines with each other), 885k clustered strings, 1M uniform random and 1M sequential `uint64_t`.
 
 <!-- /generated:method -->
 
@@ -769,8 +772,9 @@ not slower on uniform keys on either machine.
 
 The other operations, per machine. `ns` is artpp's time per operation (per
 element for scans); the ratio columns say how many times faster artpp is.
-libart has no `lower_bound`. Scans are full in-order traversals through the
-iterator; erase removes every other key.
+libart has no `lower_bound`. Scans are full in-order traversals (artpp through
+`for_each_value`, libart through `art_iter`, the other two through their
+iterators); erase removes every other key.
 
 **Apple M5 Max**
 
@@ -917,6 +921,196 @@ Ordered scans are slower than libart's and `absl::btree_map`'s on both machines
 (0.58–0.61× and 0.73–0.79× `absl::btree_map`).
 
 <!-- /generated:buffer -->
+
+### File-backed, against Boost.MultiIndex in a mapped file
+
+A map on a file-backed [`line_pool`](#artppline_pool) is stored in a file and
+reopened without a rebuild. The usual way to get an ordered container in a
+mapped file in C++ is `boost::multi_index_container` (or another
+Boost.Interprocess container) allocated in a
+`boost::interprocess::managed_mapped_file`, so that is the comparison.
+
+<!-- generated:filebacked (docs/bench/2026-11-28/summary.py writes this block; edit the script, not the text) -->
+
+`artpp_bench_filebacked` (`bench/bench_filebacked.cpp`) stores the four
+workloads of the main suite, the same keys in the same order, in a file with
+each contestant, each in its own new directory:
+
+- **artpp**: `artpp::map<Key, uint64_t>` on a file-backed `line_pool`, with the
+  documented lifecycle (open, `attach`, `checkpoint()`).
+- **Boost.MultiIndex**: `boost::multi_index_container` with one `ordered_unique`
+  index, allocated with `boost::interprocess::allocator` in a managed mapped
+  file, so elements and index nodes are in the file and linked by `offset_ptr`.
+  Boost 1.90.0 on the M5 (Homebrew), 1.88.0 on the x86-64 server.
+  The segment is configured without Boost's inter-process mutex
+  (`null_mutex_family`), since nothing shares it and artpp takes no lock
+  either. String keys are `boost::interprocess::basic_string`, compared
+  against a `std::string_view` without constructing a string; keys of up to
+  22 bytes sit in the string's internal buffer, which is all but
+  23 (M5) and 1 (x86) of the dictionary words and every
+  clustered key, so Boost makes one allocation per element. The file is
+  created at 1 GiB and is sparse (a managed mapped file cannot grow while it is
+  mapped).
+
+3 runs per machine, one process at a time (load averages before the
+runs: 1.18, 2.88, 2.19 on the M5, 1.26, 1.68, 1.76 on the x86-64 server);
+times are the median of the runs and "artpp faster" is the median of the
+per-run ratios, below 1 meaning slower. The stores were on local disks (APFS
+on the M5, ext4 on the x86-64 server). The page cache was warm throughout: the
+benchmark reopens a store moments after writing it, so the reopen figures
+measure mapping and validation, not reading from disk.
+
+| op | workload | M5 artpp ns | M5 Boost.MultiIndex ns | M5 artpp faster | x86 artpp ns | x86 Boost.MultiIndex ns | x86 artpp faster |
+|---|---|---|---|---|---|---|---|
+| insert | dictionary words | 95.1 | 206 | 2.16× | 124 | 418 | 3.35× |
+|  | clustered strings | 174 | 524 | 3.08× | 405 | 978 | 2.41× |
+|  | uniform `u64` | 50.0 | 465 | 9.32× | 98.6 | 636 | 6.05× |
+|  | sequential `u64` | 10.8 | 238 | 22.03× | 24.1 | 356 | 14.93× |
+| hit | dictionary words | 111 | 287 | 2.63× | 87.3 | 230 | 2.63× |
+|  | clustered strings | 124 | 534 | 4.28× | 322 | 917 | 2.86× |
+|  | uniform `u64` | 41.0 | 476 | 12.18× | 119 | 595 | 4.98× |
+|  | sequential `u64` | 23.3 | 408 | 16.99× | 27.8 | 892 | 31.63× |
+| miss | dictionary words | 39.5 | 93.4 | 2.36× | 35.4 | 91.9 | 2.60× |
+|  | clustered strings | 96.2 | 457 | 4.75× | 201 | 571 | 2.84× |
+|  | uniform `u64` | 16.1 | 467 | 29.20× | 28.1 | 549 | 19.62× |
+|  | sequential `u64` | 5.3 | 73.2 | 13.77× | 8.7 | 115 | 13.24× |
+| `lower_bound` | dictionary words | 82.5 | 84.8 | 1.03× | 81.5 | 106 | 1.30× |
+|  | clustered strings | 194 | 444 | 2.30× | 372 | 554 | 1.48× |
+|  | uniform `u64` | 99.0 | 488 | 4.92× | 196 | 554 | 3.02× |
+|  | sequential `u64` | 16.6 | 72.8 | 4.38× | 22.3 | 114 | 5.14× |
+| scan | dictionary words | 8.3 | 9.8 | 1.15× | 8.3 | 9.3 | 1.11× |
+|  | clustered strings | 18.0 | 100 | 5.74× | 38.9 | 162 | 4.17× |
+|  | uniform `u64` | 15.4 | 88.2 | 6.14× | 56.0 | 140 | 2.49× |
+|  | sequential `u64` | 1.6 | 8.0 | 4.81× | 2.3 | 8.2 | 3.50× |
+| erase (after reopen) | dictionary words | 199 | 554 | 2.70× | 160 | 598 | 3.75× |
+|  | clustered strings | 275 | 1182 | 4.29× | 600 | 1726 | 2.88× |
+|  | uniform `u64` | 123 | 932 | 7.55× | 326 | 1410 | 4.32× |
+|  | sequential `u64` | 63.6 | 781 | 12.28× | 113 | 1559 | 13.74× |
+| hit after reopen, first pass | dictionary words | 121 | 300 | 2.53× | 95.3 | 237 | 2.48× |
+|  | clustered strings | 131 | 593 | 4.52× | 349 | 893 | 2.72× |
+|  | uniform `u64` | 44.6 | 499 | 11.53× | 124 | 657 | 5.65× |
+|  | sequential `u64` | 32.3 | 427 | 13.22× | 33.0 | 900 | 27.30× |
+| hit after reopen | dictionary words | 107 | 265 | 2.48× | 87.3 | 230 | 2.61× |
+|  | clustered strings | 122 | 575 | 4.73× | 317 | 914 | 2.88× |
+|  | uniform `u64` | 40.4 | 500 | 12.74× | 111 | 617 | 5.83× |
+|  | sequential `u64` | 21.3 | 417 | 19.44× | 27.8 | 873 | 30.97× |
+
+"hit after reopen": the store is closed, reopened in the same process with a
+new `line_pool` or a new managed-file object, every key is read back and
+checked against its value (all runs passed for both), and the lookup loop runs
+again; "first pass" is its first run over the reopened mapping. The erase row
+runs on the reopened store, so it is not comparable with the erase row of the
+main suite.
+
+Making the data durable, and reopening it. A range in parentheses is the
+minimum and maximum over the runs of a one-shot figure:
+
+| workload | machine | artpp `checkpoint()` µs | Boost `flush()` µs | artpp to disk ms | Boost to disk ms | artpp close µs | Boost close µs | artpp reopen µs | Boost reopen µs |
+|---|---|---|---|---|---|---|---|---|---|
+| dictionary words | M5 | 0.9 (0.8–1.2) | 1411 (1345–4678) | 3.11 (3.09–3.23) | 1.46 (1.39–4.73) | 250 (239–278) | 108 (105–152) | 130 (113–156) | 49 (38–52) |
+|  | x86 | 1.6 (1.6–1.6) | 2.5 (2.1–2.9) | 4.77 (3.52–5.22) | 3.31 (3.16–3.96) | 446 (114–493) | 115 (100–528) | 39 (36–48) | 30 (27–33) |
+| clustered strings | M5 | 1.1 (0.8–1.2) | 4489 (4462–6087) | 8.46 (7.71–10.78) | 4.66 (4.64–6.20) | 390 (390–488) | 346 (294–375) | 146 (146–147) | 59 (58–62) |
+|  | x86 | 1.9 (1.8–2.1) | 4.1 (3.2–4.2) | 19.76 (16.27–21.80) | 19.35 (18.89–19.53) | 2843 (700–3569) | 914 (500–961) | 78 (70–94) | 35 (35–51) |
+| uniform `u64` | M5 | 0.9 (0.9–1.0) | 3826 (3747–3892) | 9.81 (9.77–9.89) | 4.00 (3.97–4.03) | 684 (640–733) | 343 (312–400) | 143 (119–158) | 66 (65–66) |
+|  | x86 | 2.5 (2.2–3.0) | 4.3 (4.0–5.0) | 22.43 (19.03–25.38) | 17.54 (14.17–18.76) | 4295 (838–4335) | 966 (904–1022) | 75 (62–82) | 61 (50–64) |
+| sequential `u64` | M5 | 0.9 (0.8–1.2) | 3851 (3704–4160) | 4.03 (3.88–4.65) | 4.04 (3.81–4.48) | 374 (352–488) | 361 (236–473) | 132 (130–141) | 53 (48–64) |
+|  | x86 | 2.4 (2.3–2.5) | 4.6 (3.9–4.7) | 12.42 (9.39–12.53) | 18.26 (17.40–18.54) | 1609 (294–1743) | 886 (851–912) | 58 (50–76) | 43 (39–53) |
+
+- **artpp `checkpoint()`** (the default, `sync_level::none`) records the tree
+  in the store's headers through the mapping and forces nothing to disk: the
+  store survives the process, not a crash of the machine.
+- **Boost `flush()`** is `msync(MS_ASYNC)` (`mapped_region::flush` with its
+  default `async = true`): it asks the system to write the mapping back and
+  does not wait for it.
+- **To disk** is that step plus a synchronous write of the mapping:
+  `checkpoint(sync_level::flush)` for artpp, which is `msync(MS_SYNC)` of the
+  data and then of the headers; for Boost an `msync(MS_SYNC)` of the whole
+  mapping, issued by the benchmark, because the managed file exposes only the
+  asynchronous form. Neither is crash consistency.
+- **Close** unmaps the store and closes its files (`line_pool::close()` after
+  destroying the map; the managed file's destructor).
+- **Reopen** is the time from opening the store to the result of the first
+  lookup: for artpp the `line_pool` constructor (which validates the store)
+  and `attach`; for Boost the managed-file constructor and `find` of the
+  container by name.
+
+Space. "Used" is what the contestant has allocated (for artpp the node lines
+and terminal units handed out plus the two headers; for Boost the segment size
+minus `get_free_memory()`), per key. artpp's two files grow in 4 MB steps;
+Boost's 1 GiB file is sparse, so its size on disk is what counts:
+
+| workload | machine | keys | artpp used B/key | Boost used B/key | artpp files MiB | artpp on disk MiB | Boost on disk MiB |
+|---|---|---|---|---|---|---|---|
+| dictionary words | M5 | 235,976 | 84.8 | 80.0 | 20.1 | 20.1 | 18.0 |
+|  | x86 | 104,334 | 84.9 | 80.0 | 12.1 | 8.4 | 8.0 |
+| clustered strings | M5 | 884,615 | 66.4 | 80.0 | 56.1 | 56.1 | 67.5 |
+|  | x86 | 884,615 | 66.4 | 80.0 | 56.1 | 55.9 | 68.0 |
+| uniform `u64` | M5 | 1,000,000 | 67.0 | 56.0 | 68.1 | 68.1 | 53.4 |
+|  | x86 | 1,000,000 | 66.9 | 64.0 | 68.1 | 63.7 | 62.0 |
+| sequential `u64` | M5 | 1,000,000 | 26.2 | 56.0 | 28.1 | 28.1 | 53.4 |
+|  | x86 | 1,000,000 | 26.2 | 64.0 | 28.1 | 24.9 | 62.0 |
+
+For reference, the same artpp map on an anonymous `line_pool` and
+`boost::interprocess::map` (the red-black tree map of Boost.Interprocess) in
+the same kind of segment. Relative to the map in memory, the file-backed artpp
+map looks up at 0.89–1.04× the speed and inserts at 0.75–0.99×:
+
+| workload | machine | hit ns: artpp, file | hit ns: artpp, memory | hit ns: Boost.MultiIndex, file | hit ns: `boost::interprocess::map`, file | insert ns: artpp, file | insert ns: artpp, memory | insert ns: Boost.MultiIndex, file | insert ns: `boost::interprocess::map`, file |
+|---|---|---|---|---|---|---|---|---|---|
+| dictionary words | M5 | 111 | 103 | 287 | 320 | 95.1 | 94.6 | 206 | 339 |
+|  | x86 | 87.3 | 87.2 | 230 | 276 | 124 | 96.6 | 418 | 383 |
+| clustered strings | M5 | 124 | 123 | 534 | 638 | 174 | 170 | 524 | 568 |
+|  | x86 | 322 | 321 | 917 | 1049 | 405 | 370 | 978 | 998 |
+| uniform `u64` | M5 | 41.0 | 40.8 | 476 | 507 | 50.0 | 48.0 | 465 | 432 |
+|  | x86 | 119 | 106 | 595 | 526 | 98.6 | 74.3 | 636 | 533 |
+| sequential `u64` | M5 | 23.3 | 24.0 | 408 | 575 | 10.8 | 10.1 | 238 | 333 |
+|  | x86 | 27.8 | 28.4 | 892 | 483 | 24.1 | 17.9 | 356 | 472 |
+
+Where artpp is behind Boost.MultiIndex (every such cell of the tables above):
+
+- bytes used per key, artpp larger: M5 dictionary words (84.8 against 80.0 B/key), M5 uniform `u64` (67.0 against 56.0 B/key), x86 dictionary words (84.9 against 80.0 B/key), x86 uniform `u64` (66.9 against 64.0 B/key).
+- time to disk, artpp longer: M5 dictionary words, M5 clustered strings, M5 uniform `u64`, x86 dictionary words, x86 clustered strings, x86 uniform `u64`.
+- close, artpp longer: M5 dictionary words, M5 clustered strings, M5 uniform `u64`, M5 sequential `u64`, x86 dictionary words, x86 clustered strings, x86 uniform `u64`, x86 sequential `u64`.
+- reopen to first lookup, artpp longer: M5 dictionary words, M5 clustered strings, M5 uniform `u64`, M5 sequential `u64`, x86 dictionary words, x86 clustered strings, x86 uniform `u64`, x86 sequential `u64`.
+
+In short: against `boost::multi_index_container` with one ordered index in a Boost.Interprocess mapped file, on the four workloads of the main suite, lookups are 2.63–16.99× faster on the M5 and 2.63–31.63× on the x86-64 server, inserts 2.16–22.03× and 2.41–14.93×, `lower_bound` 1.03–4.92× and 1.30–5.14×. Boost reopens a store sooner (49–66 µs to the first lookup against artpp's 130–146 µs on the M5; 30–61 µs against 39–78 µs on the x86-64 server), closes it sooner, and needs fewer bytes per key on dictionary words and uniform integers (84.79–84.90 against 80.00–80.01 B/key; 66.88–66.97 against 56.00–64.00 B/key), where artpp needs fewer on clustered strings and sequential integers (66.37–66.39 against 80.00 B/key; 26.17 against 56.00–64.00 B/key). Boost.MultiIndex holds several indexes over one element, which artpp does not.
+
+<!-- /generated:filebacked -->
+
+What each offers that the other does not, from reading both:
+
+- **Boost.MultiIndex in a managed segment** holds **several indexes over one
+  element** (ordered unique and non-unique, hashed, ranked, sequenced, random
+  access), which is the reason to choose it; artpp has one ordered key per
+  map. Its elements can be any type built from offset-pointer-aware parts
+  (Boost.Interprocess strings, vectors and maps inside an element), where
+  artpp's file-backed images need a trivially copyable mapped type. One
+  segment holds any number of named objects; an artpp store holds one tree.
+  `managed_mapped_file::grow` and `shrink_to_fit` resize a closed segment.
+  Boost supports MSVC and Windows; artpp is GCC or Clang on a POSIX system.
+- **artpp** validates a store before using it and refuses one it cannot trust:
+  `line_pool`'s constructor checks the two headers against each other and
+  against the file sizes (`validate_` in `pool.hpp`; the table under
+  [What is checked on open](#what-is-checked-on-open)), `attach` compares the
+  stamp of the map instantiation that wrote the image
+  (`artpp::store_incompatible`), a store modified after its last checkpoint is
+  refused (`artpp::store_dirty`), and a second opener is locked out. Boost
+  trusts the segment: opening checks the segment's initialization word
+  (`managed_open_or_create_impl.hpp`), and `find<T>(name)` looks the object up
+  by name with no check of its type beyond a `BOOST_ASSERT` on its size
+  (`priv_generic_find` in `segment_manager.hpp`), which a release build
+  compiles out. A segment written by another build with a different element
+  layout, or one whose writer died in the middle of an update, is used as it
+  is. artpp's branch handles are 4 bytes; Boost's `offset_ptr` is 8.
+- **Both** store positions relative to the mapping, not addresses, so a store
+  can be mapped at another address or by another process: artpp's handles are
+  line indexes from the pool's base (`detail::line_ptr` in `pool.hpp`), and
+  Boost's `offset_ptr` holds the distance from the pointer to its target. In
+  this benchmark every reopen happened to map the store at the address it had
+  before, so relocation was not exercised by these runs.
+- **Neither** is crash-consistent. artpp's persistence is clean-close only
+  ([What is not guaranteed](#what-is-not-guaranteed)); a Boost segment has no
+  checkpoint at all, so what a crash leaves is whatever had been written.
 
 ### `artpp::set` — keys-only ordered set
 
@@ -1125,13 +1319,17 @@ in `results.csv` (one row per contestant × workload × op) for charting.
 The same build has `artpp_bench_buffer` (the [32-byte keys](#32-byte-keys);
 unodb on the same keys is `bench/bench_buffer_unodb.cpp`, built by hand against
 a unodb checkout as its header comment describes) and `artpp_ordered_bench`
-(the [set](#artppset--keys-only-ordered-set) table).
+(the [set](#artppset--keys-only-ordered-set) table). `artpp_bench_filebacked`
+(the [file-backed](#file-backed-against-boostmultiindex-in-a-mapped-file)
+comparison) is built when the Boost headers are found, with the suite or alone
+with `-DARTPP_BENCH_FILEBACKED=ON`.
 
 ```sh
 cmake -B build -DARTPP_BENCHMARKS=ON && cmake --build build -j
 ./build/bin/artpp_bench            # [N] [scan_reps] [csv_path] [contestants]
 ./build/bin/artpp_bench_buffer 10000000
 ./build/bin/artpp_ordered_bench
+./build/bin/artpp_bench_filebacked 1000000 5 out.csv /path/on/a/real/disk
 ```
 
 The published numbers are several such runs per machine, summarized by

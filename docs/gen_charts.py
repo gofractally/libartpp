@@ -29,10 +29,10 @@ ORDER = [
     "std::map",
 ]
 TITLES = {
-    ("dict", "hit"): "Point lookups — dictionary words (236k string keys)",
-    ("clustered", "hit"): "Point lookups — clustered strings (885k keys)",
-    ("uniform", "hit"): "Point lookups — uniform random uint64 (1M keys)",
-    ("sequential", "hit"): "Point lookups — sequential uint64 (1M keys)",
+    ("dict", "hit"): "Point lookups — dictionary words ({n} string keys)",
+    ("clustered", "hit"): "Point lookups — clustered strings ({n} keys)",
+    ("uniform", "hit"): "Point lookups — uniform random uint64 ({n} keys)",
+    ("sequential", "hit"): "Point lookups — sequential uint64 ({n} keys)",
     ("dict", "insert"): "Insert — dictionary words",
     ("clustered", "insert"): "Insert — clustered strings",
     ("uniform", "insert"): "Insert — uniform uint64",
@@ -118,9 +118,11 @@ def main() -> None:
     machine = sys.argv[3] + " · " if len(sys.argv) > 3 else ""
     outdir.mkdir(parents=True, exist_ok=True)
     data: dict[tuple[str, str], dict[str, float]] = {}
+    count: dict[tuple[str, str], int] = {}
     with src.open() as f:
         for r in csv.DictReader(f):
             data.setdefault((r["workload"], r["op"]), {})[r["contestant"]] = float(r["ns_per_op"])
+            count[(r["workload"], r["op"])] = int(r["n"])
     made = 0
     for key, title in TITLES.items():
         if key not in data:
@@ -130,6 +132,8 @@ def main() -> None:
         # (libart has no ordered-positioning API). Other ops only show contestants present.
         names = ORDER if key[1] == "lbound" else [c for c in ORDER if c in present]
         rows = [(c, present.get(c)) for c in names]
+        n = count[key]  # the key count differs between machines for the dictionary
+        title = title.format(n=f"{n / 1e6:.0f}M" if n >= 1_000_000 else f"{n / 1e3:.0f}k")
         chart(title, machine + SUBS.get(key[1], "ns / op, lower is better"), rows, outdir / f"{key[0]}_{key[1]}.svg")
         made += 1
     print(f"wrote {made} charts to {outdir}")
