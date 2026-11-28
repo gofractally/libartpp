@@ -52,6 +52,42 @@ namespace artpp_bench
    }
    inline uint64_t val_of(uint64_t k) { return k * 0x9E3779B97F4A7C15ull | 1; }
 
+   // ── one timed operation per call ─────────────────────────────────────────────
+   // Each timed loop calls one of these out-of-line steps, and a step folds its result into
+   // memory (*acc) before it returns. The loop itself therefore never holds a value that
+   // depends on an operation's result in a register across the next operation.
+   //
+   // Why it matters (measured; see README "Performance" and issue #20): on AArch64 a
+   // non-inlined callee saves the caller's callee-saved registers in PAIRS (stp/ldp). If the
+   // compiler happens to keep a result-dependent value (a running sum, the previous result)
+   // in the same pair as something the NEXT operation needs (the container pointer, the key
+   // cursor), the next operation's inputs wait for the previous result, and independent
+   // lookups stop overlapping in the out-of-order window: the same lookup code measured
+   // 37 ns or 70 ns depending only on which registers the timing loop was given. Written
+   // this way the loop's registers hold only loop state, for every contestant.
+   template <class C, class Key>
+   [[gnu::noinline]] void hit_step(const C& c, const Key& k, uint64_t* acc)
+   {
+      uint64_t out = 0;
+      if (c.find(k, out)) *acc += out;
+   }
+   template <class C, class Key>
+   [[gnu::noinline]] void miss_step(const C& c, const Key& k, uint64_t* acc)
+   {
+      uint64_t out = 0;
+      *acc += c.find(k, out);
+   }
+   template <class C, class Key>
+   [[gnu::noinline]] void lbound_step(const C& c, const Key& k, uint64_t* acc)
+   {
+      *acc += c.lower_bound_val(k);
+   }
+   template <class C, class Key>
+   [[gnu::noinline]] void erase_step(C& c, const Key& k, uint64_t* acc)
+   {
+      *acc += c.erase(k);
+   }
+
    template <class C, class Key>
    void run_workload(const char* workload, const std::vector<Key>& keys,
                      const std::vector<Key>& misses, int scan_reps)
@@ -77,11 +113,9 @@ namespace artpp_bench
          double best = 1e30;
          for (int r = 0; r < scan_reps; ++r)
          {
-            uint64_t     out = 0;
-            sum              = 0;
-            const double t0  = now_ns();
-            for (const Key& k : shuffled)
-               if (c.find(k, out)) sum += out;
+            sum             = 0;
+            const double t0 = now_ns();
+            for (const Key& k : shuffled) hit_step(c, k, &sum);
             best = std::min(best, (now_ns() - t0) / double(n));
          }
          results().push_back(row{C::name(), workload, "hit", n, best});
@@ -89,13 +123,13 @@ namespace artpp_bench
          g_sink ^= sum;
       }
       {  // point misses — repeated, fastest rep
-         uint64_t out = 0, found = 0;
-         double   best = 1e30;
+         uint64_t found = 0;
+         double   best  = 1e30;
          for (int r = 0; r < scan_reps; ++r)
          {
             const double t0 = now_ns();
             found           = 0;
-            for (const Key& k : misses) found += c.find(k, out);
+            for (const Key& k : misses) miss_step(c, k, &found);
             best = std::min(best, (now_ns() - t0) / double(misses.size()));
          }
          results().push_back(row{C::name(), workload, "miss", misses.size(), best});
@@ -113,7 +147,7 @@ namespace artpp_bench
          {
             uint64_t     s  = 0;
             const double t0 = now_ns();
-            for (const Key& k : misses) s += c.lower_bound_val(k);
+            for (const Key& k : misses) lbound_step(c, k, &s);
             best = std::min(best, (now_ns() - t0) / double(misses.size()));
             sink ^= s;
          }
@@ -129,11 +163,11 @@ namespace artpp_bench
          g_sink ^= total;
       }
       {  // erase every other key (shuffled order: non-degenerate shrink work)
-         std::size_t  erased = 0;
+         uint64_t     erased = 0;
          const double t0     = now_ns();
-         for (std::size_t i = 0; i < shuffled.size(); i += 2) erased += c.erase(shuffled[i]);
+         for (std::size_t i = 0; i < shuffled.size(); i += 2) erase_step(c, shuffled[i], &erased);
          const double t1 = now_ns();
-         record("erase", erased ? erased : 1, t0, t1);
+         record("erase", erased ? std::size_t(erased) : 1, t0, t1);
       }
    }
 

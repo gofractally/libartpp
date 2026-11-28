@@ -159,6 +159,19 @@ if(ARTPP_BENCHMARKS)
    target_compile_options(artpp_bench PRIVATE -O3 -DNDEBUG -Wall -Werror=switch)
    set_target_properties(artpp_bench PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
+   # The same harness compiled against ANOTHER copy of the headers (a baseline commit's
+   # include/ directory): tools/perf_gate.py builds this to compare two library versions
+   # with one benchmark, so a difference between the two binaries is the library's.
+   set(ARTPP_BENCH_BASELINE_INCLUDE "" CACHE PATH
+       "include/ directory of a baseline artpp; builds artpp_bench_base against it")
+   if(ARTPP_BENCH_BASELINE_INCLUDE)
+      add_executable(artpp_bench_base bench/bench_main.cpp)
+      target_include_directories(artpp_bench_base BEFORE PRIVATE ${ARTPP_BENCH_BASELINE_INCLUDE})
+      target_link_libraries(artpp_bench_base PRIVATE artpp artpp_vendor_libart absl::btree)
+      target_compile_options(artpp_bench_base PRIVATE -O3 -DNDEBUG -Wall -Werror=switch)
+      set_target_properties(artpp_bench_base PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+   endif()
+
    # double-keyed comparison (needs psio's order-preserving key codec): demonstrates
    # artpp::map<double> vs std::map<double> vs absl::btree_map<double>. Only when psio is on.
    if(ARTPP_WITH_PSIO)
@@ -202,14 +215,6 @@ if(ARTPP_BENCHMARKS)
    else()
       message(STATUS "artpp_mem_probe: not built (needs Apple malloc zones or glibc mallinfo2)")
    endif()
-
-   # the artpp/libart ratio regression gate (machine-calibrated baseline; run alone)
-   add_executable(artpp_perf_gate bench/perf_gate.cpp)
-   target_link_libraries(artpp_perf_gate PRIVATE artpp artpp_vendor_libart)
-   target_compile_options(artpp_perf_gate PRIVATE -O3 -DNDEBUG -Wall -Werror=switch)
-   target_compile_definitions(artpp_perf_gate PRIVATE
-       ARTPP_PERF_BASELINE="${CMAKE_CURRENT_SOURCE_DIR}/bench/perf_baseline.tsv")
-   set_target_properties(artpp_perf_gate PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
    # artpp::set<string_view> vs std::set<string>: find ns/op + bytes/key (counting allocator),
    # three workloads at 2M keys (random 16B, alnum 16B, short 3-7B). artpp-only deps; run alone.

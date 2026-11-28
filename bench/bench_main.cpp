@@ -7,10 +7,10 @@
 //   uniform     1M uniform-random uint64_t keys (typed; libart gets the BE bytes)
 //   sequential  1M sequential uint64_t keys (dense radix ladder / btree append)
 //
-// Ops per workload: insert (build), hit, miss, scan (full ordered iteration),
+// Ops per workload: insert (build), hit, miss, lbound, scan (full ordered iteration),
 // erase (every other key). Output: a table on stdout + results.csv for charts.
 //
-// Usage: artpp_bench [N] [scan_reps] [csv_path]
+// Usage: artpp_bench [N] [scan_reps] [csv_path] [contestant,contestant,...]
 #include "contestants.hpp"
 #include "engine.hpp"
 
@@ -32,20 +32,37 @@ static std::vector<std::string> load_dict()
    return w;
 }
 
+// Optional 4th argument: a comma-separated list of contestant names to run (exact names as
+// printed, e.g. "artpp::map,artpp::map (std::allocator),libart"). Empty: all of them.
+static std::string g_only;
+static bool        wanted(const char* name)
+{
+   if (g_only.empty()) return true;
+   const std::string n = name;
+   for (std::size_t b = 0; b <= g_only.size();)
+   {
+      std::size_t e = g_only.find(',', b);
+      if (e == std::string::npos) e = g_only.size();
+      if (g_only.compare(b, e - b, n) == 0) return true;
+      b = e + 1;
+   }
+   return false;
+}
+
 template <class... Cs>
 static void run_sv(const char* workload, const std::vector<std::string>& keys,
                    const std::vector<std::string>& misses, int scan_reps)
 {
    std::vector<std::string_view> kv(keys.begin(), keys.end());
    std::vector<std::string_view> mv(misses.begin(), misses.end());
-   (run_workload<Cs>(workload, kv, mv, scan_reps), ...);
+   ((wanted(Cs::name()) ? run_workload<Cs>(workload, kv, mv, scan_reps) : void()), ...);
 }
 
 template <class... Cs>
 static void run_u64(const char* workload, const std::vector<uint64_t>& keys,
                     const std::vector<uint64_t>& misses, int scan_reps)
 {
-   (run_workload<Cs>(workload, keys, misses, scan_reps), ...);
+   ((wanted(Cs::name()) ? run_workload<Cs>(workload, keys, misses, scan_reps) : void()), ...);
 }
 
 int main(int argc, char** argv)
@@ -53,6 +70,7 @@ int main(int argc, char** argv)
    const std::size_t N         = argc > 1 ? std::strtoull(argv[1], nullptr, 10) : 1000000;
    const int         scan_reps = argc > 2 ? std::atoi(argv[2]) : 5;
    const char*       csv       = argc > 3 ? argv[3] : "results.csv";
+   if (argc > 4) g_only = argv[4];
    std::mt19937_64   rng(42);
 
    // dict — natural clustered strings

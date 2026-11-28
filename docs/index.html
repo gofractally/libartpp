@@ -203,9 +203,9 @@ m.<span class="f">try_emplace</span>(<span class="s">"beta"</span>, 2);         
     Point-lookup latency is the fastest of five repetitions per contestant. Full data:
     <a href="results.csv">results.csv</a> · engine:
     <a href="https://github.com/gofractally/libartpp/blob/main/bench/engine.hpp">bench/engine.hpp</a>.
-    A separate machine-calibrated <a href="https://github.com/gofractally/libartpp/blob/main/bench/perf_gate.cpp">ratio gate</a>
-    guards artpp-vs-libart regressions; it is run by hand on a quiet machine, not in CI,
-    and measures its own configuration (5M string keys, <code>std::allocator</code>).
+    A <a href="https://github.com/gofractally/libartpp/blob/main/tools/perf_gate.py">regression gate</a>
+    compares the working tree with a baseline commit on this same benchmark (interleaved runs,
+    paired ratios); it is run by hand on a quiet machine, not in CI.
   </p>
 </section>
 
@@ -297,9 +297,9 @@ m.<span class="f">try_emplace</span>(<span class="s">"beta"</span>, 2);         
   <h2>The "++" is earned: vs the original libart</h2>
   <p class="sub">libart++ is measured head-to-head against
   <a href="https://github.com/armon/libart">armon/libart</a> — the canonical C ART —
-  in <b>every chart on this page</b>, and holds a dedicated, thermally-fair
-  <a href="https://github.com/gofractally/libartpp/blob/main/bench/perf_gate.cpp">ratio gate</a>
-  against it (contestants interleaved per rep, baseline-tracked). The structural edge:
+  in <b>every chart on this page</b>; libart is also the control of the
+  <a href="https://github.com/gofractally/libartpp/blob/main/tools/perf_gate.py">regression gate</a>
+  (the working tree against a baseline commit, interleaved runs). The structural edge:
   libart loads each node's header before it can route; artpp routes from the tagged
   pointer itself.</p>
   <table>
