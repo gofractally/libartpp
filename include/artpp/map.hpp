@@ -173,7 +173,7 @@ namespace detail  // implementation types & node helpers — not part of the pub
    // horizontal-adds. Stems are unique and padding is 0xFF, so a match for byte<0xFF
    // is always a real stem; the `i < n` guard rejects a 0xFF lookup hitting padding.
    template <class Ptr>
-   inline int setlist_index(const setlist_t<Ptr>* s, uint8_t byte) noexcept
+   [[gnu::always_inline]] inline int setlist_index_inl(const setlist_t<Ptr>* s, uint8_t byte) noexcept
    {
       constexpr uint64_t ONES = 0x0101010101010101ULL, HIGH = 0x8080808080808080ULL;
       const int          n      = s->rh.hdr.nbranch;
@@ -188,6 +188,13 @@ namespace detail  // implementation types & node helpers — not part of the pub
       m = (x - ONES) & ~x & HIGH;
       if (m) { const int i = 8 + (std::countr_zero(m) >> 3); if (i < n) return i; }
       return -1;
+   }
+   // The same probe where the compiler decides whether to inline it. (setlist_index_inl is
+   // for the one caller that measurably needs it inline: the lower_bound descent.)
+   template <class Ptr>
+   inline int setlist_index(const setlist_t<Ptr>* s, uint8_t byte) noexcept
+   {
+      return setlist_index_inl(s, byte);
    }
    template <class Ptr>
    inline Ptr setlist_find(const setlist_t<Ptr>* s, uint8_t byte) noexcept
@@ -2408,7 +2415,10 @@ namespace detail  // implementation types & node helpers — not part of the pub
                   const setlist* s = static_cast<const setlist*>(deref_(cur));
                   if (s->inl & 0x80)
                   {
-                     const int i = setlist_index(s, byte);
+                     // Inlined here by force. As a call (the compiler's choice in the
+                     // tail-call form) it cost lower_bound 6 % on dense integer keys, where
+                     // every descent ends in a setlist with inline leaves (issue #20).
+                     const int i = setlist_index_inl(s, byte);
                      if (i >= 0 && map::sl_is_inline(s, i))
                      {
                         stk_.push_back(Frame{cur, byte + 1, 0, 0});  // seek_/retreat_ resume here
